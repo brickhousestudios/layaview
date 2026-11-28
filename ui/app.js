@@ -1093,7 +1093,8 @@
     const errorText = failed(record) ? (full.response?.detail?.message ?? full.response?.error ?? record.error ?? `Status ${record.status}`) : null;
     const entries = Object.entries(questions), alone = entries.length === 1, source = record.source ?? { kind: "legacy" };
     const runtimeWarnings = Array.isArray(full.response?.runtime?.warnings) ? full.response.runtime.warnings.filter((value) => typeof value === "string") : [];
-    const sourceBlock = source.kind === "live" ? null : h("div", { class: "provenance" }, h("p", { class: "eyebrow" }, "Source provenance"), doc(source));
+    const unverified = source.trust === "caller-supplied-unverified";
+    const sourceBlock = source.kind === "live" ? null : h("div", { class: "provenance" }, h("p", { class: "eyebrow" }, "Source provenance"), unverified ? h("p", { class: "unverified" }, "Unverified — caller-supplied provenance: the importer supplied this source and LayaView has not checked it.") : null, doc(source));
     const uncertaintyBlock = runtimeWarnings.length ? h("div", { class: "uncertainty" }, h("p", { class: "eyebrow" }, "Runtime uncertainty"), runtimeWarnings.map((warning) => h("p", {}, warning))) : null;
     // the state sent with the call, opened under the title
     const state = h("div", { class: "state" }), viewState = h("button", { class: "ghost small", "aria-pressed": "false", onclick: () => {
@@ -1116,7 +1117,7 @@
         toggle("Details", () => h("dl", { class: "facts" },
           h("dt", {}, "Call"), h("dd", {}, String(id)),
           h("dt", {}, "Run label"), h("dd", {}, record.label || "none"),
-          h("dt", {}, "Source"), h("dd", {}, source.kind),
+          h("dt", {}, "Source"), h("dd", {}, unverified ? `${source.kind} — caller-supplied, unverified` : source.kind),
           h("dt", {}, "Schema"), h("dd", { class: "mono" }, record.events?.[0]?.schema ?? "legacy"),
           h("dt", {}, "Model"), h("dd", {}, record.answeredBy && record.answeredBy !== record.model ? `${record.model} → ${record.answeredBy}` : record.model ?? "–"),
           h("dt", {}, "Input"), h("dd", {}, record.inputTokens === null ? "–" : `${record.inputTokens.toLocaleString()} tokens`),
