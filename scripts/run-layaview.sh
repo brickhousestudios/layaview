@@ -66,10 +66,11 @@ while [ "$i" -lt 120 ]; do
     exit 1
   fi
   if "$PYTHON" - "$LAYA_PORT" "$LAYAVIEW_INSTANCE_TOKEN" >/dev/null 2>&1 <<'PY'
-import json, sys, urllib.request
+import hashlib, json, sys, urllib.request
 with urllib.request.urlopen(f"http://127.0.0.1:{sys.argv[1]}/healthz", timeout=1) as r:
     value = json.load(r)
-    if r.status != 200 or value.get("instance") != sys.argv[2]:
+    fingerprint = hashlib.sha256(sys.argv[2].encode("utf-8")).hexdigest()[:16] if sys.argv[2] else ""
+    if r.status != 200 or value.get("instance") != fingerprint:
         raise SystemExit(1)
 PY
   then ready=1; break; fi

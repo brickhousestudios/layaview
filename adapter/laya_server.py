@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -19,6 +20,10 @@ import laya
 MODEL_NAME = os.environ.get("LAYA_MODEL", "convaiinnovations/laya-typed-decisions")
 DEVICE = os.environ.get("LAYA_DEVICE", "cpu")
 INSTANCE_TOKEN = os.environ.get("LAYAVIEW_INSTANCE_TOKEN", "")
+# /healthz proves which adapter instance is answering without handing out the instance token itself:
+# launchers compare this fingerprint against the token they started the adapter with. The token value
+# never leaves the process; a fingerprint cannot be replayed as one.
+INSTANCE_FINGERPRINT = hashlib.sha256(INSTANCE_TOKEN.encode("utf-8")).hexdigest()[:16] if INSTANCE_TOKEN else ""
 BODY_LIMIT = 16 * 1024 * 1024
 PREDICT_LOCK = threading.Lock()
 LOOPBACK_HOST = re.compile(r"^(127\.0\.0\.1|\[::1\]|([a-z0-9-]+\.)*localhost)(:\d+)?$", re.IGNORECASE)
@@ -109,7 +114,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed_request():
             return
         if self.path == "/healthz":
-            self.send_json(200, {"ok": True, "backend": "laya", "model": MODEL_NAME, "device": DEVICE, "instance": INSTANCE_TOKEN, "runtime": runtime_metadata(LOAD_WARNINGS)})
+            self.send_json(200, {"ok": True, "backend": "laya", "model": MODEL_NAME, "device": DEVICE, "instance": INSTANCE_FINGERPRINT, "runtime": runtime_metadata(LOAD_WARNINGS)})
             return
         self.send_json(404, {"error": "not found"})
 

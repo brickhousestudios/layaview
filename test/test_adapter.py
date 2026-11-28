@@ -64,7 +64,12 @@ class AdapterTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(value["backend"], "laya")
         self.assertEqual(value["model"], "convaiinnovations/laya-typed-decisions")
-        self.assertEqual(value["instance"], "test-instance-token")
+        # /healthz carries only a fingerprint of the instance token, never the token itself:
+        # a launcher that started the adapter can check it is the instance it started, and a
+        # caller that merely reads /healthz learns nothing it could replay.
+        import hashlib
+        self.assertEqual(value["instance"], hashlib.sha256(b"test-instance-token").hexdigest()[:16])
+        self.assertNotIn("test-instance-token", json.dumps(value))
 
     def test_system_one_shape_preserves_observed_fields_without_derived_confidence(self):
         payload = json.dumps({
