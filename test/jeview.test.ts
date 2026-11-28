@@ -87,7 +87,8 @@ test("transcript/history ingestion uses the same Laya path and preserves source 
   assert.deepEqual((await imported.json() as { events: Record<string, string> }).events, { kind: "1:kind" });
   assert.equal(upstream.seen[0]!.body, JSON.stringify(importedRequest));
   const [summary] = (await records(base)).records;
-  assert.deepEqual(summary!.source, source);
+  assert.deepEqual(summary!.source, { ...source, trust: "caller-supplied-unverified" });
+  assert.equal(summary!.events[0]!.provenance.source.trust, "caller-supplied-unverified");
   assert.equal(summary!.events[0]!.provenance.source.text, source.text);
   assert.equal(summary!.events[0]!.model.observed.probabilities!.bug_report, 0.61234567);
   assert.equal(summary!.events[0]!.derived.selectedProbability, 0.61234567);
@@ -148,7 +149,7 @@ test("ingest refuses malformed envelopes unrecorded, records adapter failure wit
   assert.equal(failedImport.status, 502);
   const after = (await records(dead.base)).records;
   assert.equal(after.length, 3);
-  assert.deepEqual([after[2]!.status, after[2]!.source], [502, source]);
+  assert.deepEqual([after[2]!.status, after[2]!.source], [502, { ...source, trust: "caller-supplied-unverified" }]);
   assert.match(after[2]!.error ?? "", /Laya unreachable/);
 });
 
@@ -255,6 +256,48 @@ test("Laya refusals pass through without an API-key gate, while unsupported rout
   assert.equal((await fetch(`${base}/openrouter/api/v1/chat/completions`, { method: "POST", body: "{}" })).status, 405);
   assert.equal((await fetch(`${base}/_/api/settings`)).status, 404);
   assert.equal(upstream.seen.length, 1);
+});
+
+test("adapter redirects and browser-sensitive headers never reach the caller, while the headers a caller needs still do", async (t) => {
+  const modes: Record<string, { status?: number; headers?: Record<string, string>; body: string }> = {
+    redirect: { status: 302, headers: { "content-type": "application/json", location: "http://127.0.0.1:9/elsewhere", "set-cookie": "session=adapter-set" }, body: JSON.stringify({ answers: {} }) },
+    sensitive: { headers: { "content-type": "application/json", "set-cookie": "session=adapter-set", "content-security-policy": "default-src *", "x-adapter-evil": "adapter-set", "retry-after": "7" }, body: layaAnswer },
+  };
+  let mode = "redirect";
+  const upstream = await laya(t, () => modes[mode]!);
+  const { base } = await proxy(t, upstream.url);
+  const ask = () => fetch(`${base}/v1/systemone`, { method: "POST", body: layaBody, redirect: "manual" });
+
+  const redirected = await ask();
+  assert.equal(redirected.status, 502); // a viewer-owned refusal, not the adapter's redirect
+  assert.equal(redirected.headers.get("location"), null);
+  assert.equal(redirected.headers.get("set-cookie"), null);
+  assert.match(((await redirected.json()) as { error: string }).error, /redirect/);
+
+  mode = "sensitive";
+  const answered = await ask();
+  assert.equal(answered.status, 200);
+  assert.deepEqual([answered.headers.get("set-cookie"), answered.headers.get("content-security-policy"), answered.headers.get("x-adapter-evil")], [null, null, null]);
+  assert.equal(answered.headers.get("retry-after"), "7");
+  assert.equal(answered.headers.get("content-type"), "application/json");
+  assert.deepEqual((await answered.json() as { events: Record<string, string> }).events, { kind: "2:kind", is_urgent: "2:is_urgent", severity: "2:severity" });
+  // a live call's provenance is the call itself: it carries no imported-provenance marker
+  assert.deepEqual((await records(base)).records[1]!.source, { kind: "live" });
+});
+
+test("the viewer marks imported provenance as caller-supplied and unverified, in the API and in its own UI source", async (t) => {
+  const ui = readFileSync(new URL("../ui/app.js", import.meta.url), "utf8");
+  assert.ok(ui.includes("caller-supplied-unverified"), "the viewer UI checks the provenance trust marker");
+  assert.ok(ui.includes("Unverified"), "the viewer UI shows the unverified marking as visible text");
+  const upstream = await laya(t, () => ({ body: layaAnswer }));
+  const { base } = await proxy(t, upstream.url);
+  const imported = await fetch(`${base}/_/api/ingest`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ label: "trust", source: { kind: "history", id: "claimed-1", text: "claimed text" }, request: JSON.parse(layaBody) }) });
+  assert.equal(imported.status, 200);
+  const [summary] = (await records(base)).records;
+  assert.equal(summary!.source.trust, "caller-supplied-unverified");
+  const full = await (await fetch(`${base}/_/api/records/${summary!.id}`)).json() as { summary: JeviewSummary };
+  assert.equal(full.summary.source.trust, "caller-supplied-unverified");
+  assert.equal(full.summary.events[0]!.provenance.source.trust, "caller-supplied-unverified");
 });
 
 test("a page on another site cannot send model calls or read the private API, and adapter CORS grants are not passed on", async (t) => {

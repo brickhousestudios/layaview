@@ -25,8 +25,14 @@ export const DATABASE = "layaview.sqlite";
 const BODY_LIMIT = 16 * 1024 * 1024;
 const PAGE = 5000, IDS_LISTED = 1000; // summaries in one answer: a page of the history, or the calls named by id (as many as a search finds)
 const REQUEST_DROP = new Set(["host", "connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade", "te", "trailer", "content-length", "accept-encoding", "authorization", "proxy-authorization", "cookie", "origin", "referer"]);
-// fetch has already decoded the body, so its length and encoding no longer describe what is sent on
-const RESPONSE_DROP = new Set(["connection", "keep-alive", "transfer-encoding", "content-length", "content-encoding"]);
+// The client is answered with Layaview's own response, never the adapter's raw one: only the headers a caller
+// actually needs cross the proxy. Everything else the adapter sets stays here, browser-sensitive headers
+// (set-cookie, a Content-Security-Policy, a redirect's location) above all: the adapter is a model, not a
+// web server, and its headers must not govern the caller's browser or send the caller elsewhere.
+const RESPONSE_ALLOW = new Set(["content-type", "retry-after", "x-request-id"]);
+/** The largest Laya answer Layaview will relay or record, and the longest it will wait for one. */
+const RESPONSE_LIMIT = BODY_LIMIT;
+const ADAPTER_TIMEOUT_MS = 300_000;
 // the names this machine goes by. Any name ending in .localhost is one of them: that ending is reserved for the machine
 // itself, so no other site can have it, and http://layaview.localhost:4777/ opens the viewer with no hosts entry
 const LOOPBACK = /^(127\.0\.0\.1|\[::1\]|([a-z0-9-]+\.)*localhost)(:\d+)?$/;
@@ -41,7 +47,9 @@ const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inl
  * `confidence` exists only when the model actually supplied it. */
 export type AnswerSummary = { id: string; type: string; asks: string; options?: string[]; levels?: number; choice?: string; score?: number; noul?: number; confidence?: number; p?: number; probabilities?: Record<string, number> };
 export const DECISION_EVENT_SCHEMA = "layaview.decision-event.v1" as const;
-export type SourceProvenance = { kind: string; id?: string; at?: string; text?: string; uri?: string };
+/** `trust` is set only on imported records: their provenance was supplied by whoever called the ingest API and
+ * Layaview has not verified any of it. Live calls carry no `trust`: their source is the call itself. */
+export type SourceProvenance = { kind: string; id?: string; at?: string; text?: string; uri?: string; trust?: "caller-supplied-unverified" };
 export type DecisionEventV1 = {
   schema: typeof DECISION_EVENT_SCHEMA; eventId: string; parentEventId: string | null; callId: number;
   provenance: { source: SourceProvenance; label: string; at: string; requestKey: string; stateKey: string | null };
@@ -248,6 +256,9 @@ POST ${origin}/_/api/ingest with { source, request, label?, trigger? }. source.k
 may carry id, at, text and uri. request is the ordinary { model, state, questions } object. Layaview runs it through the
 same Laya adapter and persistence path as live traffic; it does not invent questions or answers from raw text.
 It imports structured items only: it does not automatically turn arbitrary transcripts into questions.
+Imported provenance is caller-supplied and unverified: Layaview did not check the source id, time, text or uri,
+and every imported record says so in its source as trust: "caller-supplied-unverified", in the API and in the
+viewer. Treat an imported record's provenance as a claim by its importer, never as verified history.
 
 Recorded summaries include layaview.decision-event.v1 events. model.observed contains only fields returned by Laya;
 derived contains viewer-computed landing, selected probability and uncertainty labels. Missing confidence stays missing.
@@ -268,7 +279,9 @@ such as meta.title. Legacy Jeview-Display remains accepted as a compatibility al
 
 ## When a call is refused
 
-Whatever the Laya adapter answers, a refusal included, comes back to the caller. Layaview's own refusals are JSON,
+Whatever the Laya adapter answers, a refusal included, comes back to the caller, under Layaview's own headers:
+only the adapter's content type, retry-after and request id cross the proxy, and an adapter redirect is
+refused as a 502 below, never passed on for the caller to follow. Layaview's own refusals are JSON,
 { "error": "..." }:
 
 - 400: a Layaview-Trigger that is empty or longer than 200 characters.
@@ -314,12 +327,29 @@ export function createJeview(options: JeviewOptions): Jeview {
       return { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }, reply: Buffer.from(JSON.stringify({ error: message })) };
     };
     let response: Response;
-    try { response = await request(layaEndpoint, { method: "POST", headers, body: new Uint8Array(sent), redirect: "manual" }); }
+    try { response = await request(layaEndpoint, { method: "POST", headers, body: new Uint8Array(sent), redirect: "manual", signal: AbortSignal.timeout(ADAPTER_TIMEOUT_MS) }); }
     catch (error) { return fail(502, `Laya unreachable: ${(error as Error).message}`); }
+    // A redirect from the adapter is not an answer: the caller asked this proxy, on this machine, and is never
+    // sent on to wherever a model process names. It is recorded and refused like any other adapter failure.
+    if (response.status >= 300 && response.status < 400) return fail(502, `Laya returned a redirect (status ${response.status}); Layaview does not pass adapter redirects on to its callers`);
     let text: Buffer;
-    try { text = Buffer.from(await response.arrayBuffer()); } catch (error) { return fail(502, `Laya's answer was cut short: ${(error as Error).message}`); }
-    const responseHeaders: Record<string, string> = {};
-    response.headers.forEach((value, name) => { if (!RESPONSE_DROP.has(name) && !name.startsWith("access-control-")) responseHeaders[name] = value; });
+    try {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      if (response.body) {
+        const reader = response.body.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          size += value.length;
+          if (size > RESPONSE_LIMIT) { await reader.cancel(); return fail(502, `Laya's answer exceeds ${RESPONSE_LIMIT} bytes`); }
+          chunks.push(Buffer.from(value));
+        }
+      }
+      text = Buffer.concat(chunks);
+    } catch (error) { return fail(502, `Laya's answer was cut short: ${(error as Error).message}`); }
+    const responseHeaders: Record<string, string> = { "cache-control": "no-store" };
+    response.headers.forEach((value, name) => { if (RESPONSE_ALLOW.has(name)) responseHeaders[name] = value; });
     const returned = parse(text.toString("utf8"));
     const events = object(returned) && object(returned.answers) ? Object.fromEntries(Object.keys(returned.answers).map((question) => [question, eventId(id, question)])) : null;
     const reply = events && object(returned) ? Buffer.from(JSON.stringify({ ...returned, events })) : text;
@@ -349,7 +379,7 @@ export function createJeview(options: JeviewOptions): Jeview {
     if (!object(envelope) || !object(envelope.request) || !object(envelope.source)) return send(res, 400, { error: "layaview: ingest requires { source, request }" });
     const kind = typeof envelope.source.kind === "string" ? envelope.source.kind.trim() : "";
     if (kind !== "transcript" && kind !== "history") return send(res, 400, { error: "layaview: source.kind must be transcript or history" });
-    const source: SourceProvenance = { kind };
+    const source: SourceProvenance = { kind, trust: "caller-supplied-unverified" };
     for (const field of ["id", "at", "text", "uri"] as const) if (typeof envelope.source[field] === "string") source[field] = envelope.source[field];
     const label = typeof envelope.label === "string" ? envelope.label : "";
     const triggerValue = envelope.trigger === undefined || envelope.trigger === null ? null : String(envelope.trigger);

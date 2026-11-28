@@ -16,6 +16,9 @@ POST http://127.0.0.1:4777/_/api/ingest with { source, request, label?, trigger?
 may carry id, at, text and uri. request is the ordinary { model, state, questions } object. Layaview runs it through the
 same Laya adapter and persistence path as live traffic; it does not invent questions or answers from raw text.
 It imports structured items only: it does not automatically turn arbitrary transcripts into questions.
+Imported provenance is caller-supplied and unverified: Layaview did not check the source id, time, text or uri,
+and every imported record says so in its source as trust: "caller-supplied-unverified", in the API and in the
+viewer. Treat an imported record's provenance as a claim by its importer, never as verified history.
 
 Recorded summaries include layaview.decision-event.v1 events. model.observed contains only fields returned by Laya;
 derived contains viewer-computed landing, selected probability and uncertainty labels. Missing confidence stays missing.
@@ -36,7 +39,9 @@ such as meta.title. Legacy Jeview-Display remains accepted as a compatibility al
 
 ## When a call is refused
 
-Whatever the Laya adapter answers, a refusal included, comes back to the caller. Layaview's own refusals are JSON,
+Whatever the Laya adapter answers, a refusal included, comes back to the caller, under Layaview's own headers:
+only the adapter's content type, retry-after and request id cross the proxy, and an adapter redirect is
+refused as a 502 below, never passed on for the caller to follow. Layaview's own refusals are JSON,
 { "error": "..." }:
 
 - 400: a Layaview-Trigger that is empty or longer than 200 characters.
