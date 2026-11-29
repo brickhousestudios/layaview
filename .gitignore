@@ -2,3 +2,11 @@ node_modules/
 *.sqlite
 *.sqlite-*
 .DS_Store
+__pycache__/
+*.pyc
+.venv/
+*.log
+.env
+.env.*
+*.tar.gz
+*.zip
