@@ -10,12 +10,14 @@ const { values } = parseArgs({ options: {
   dir: { type: "string", default: join(homedir(), ".local/share/layaview") },
   "laya-endpoint": { type: "string" },
   "jev-endpoint": { type: "string" },
+  "allow-host": { type: "string" },
 } });
 const port = Number(values.port);
-if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error("Usage: node layaview.ts [--port 4777] [--dir ~/.local/share/layaview] [--laya-endpoint URL]");
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error("Usage: node layaview.ts [--port 4777] [--dir ~/.local/share/layaview] [--laya-endpoint URL] [--allow-host HOST]");
 if (values["laya-endpoint"] && values["jev-endpoint"]) throw Error("Use --laya-endpoint; --jev-endpoint is only a compatibility alias and cannot be combined with it.");
 const layaEndpoint = values["laya-endpoint"] ?? values["jev-endpoint"];
-const { server, store } = createJeview({ dir: values.dir, port, ...(layaEndpoint ? { layaEndpoint } : {}) });
+const allowHost = values["allow-host"] ?? process.env.LAYAVIEW_ALLOW_HOST;
+const { server, store } = createJeview({ dir: values.dir, port, ...(layaEndpoint ? { layaEndpoint } : {}), ...(allowHost ? { allowHost } : {}) });
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => { server.close(); process.exit(0); });
 server.on("error", (error: NodeJS.ErrnoException) => {
   console.error(error.code === "EADDRINUSE"

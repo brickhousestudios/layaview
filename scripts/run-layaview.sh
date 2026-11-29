@@ -5,13 +5,11 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 LAYA_PORT="${LAYA_PORT:-4778}"
 LAYAVIEW_PORT="${LAYAVIEW_PORT:-4777}"
-HF_HOME="${HF_HOME:-$HOME/BrickHouse/models/huggingface}"
+HF_HOME="${HF_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/huggingface}"
 export HF_HOME
 
 if [ -n "${LAYAVIEW_PYTHON:-}" ]; then
   PYTHON="$LAYAVIEW_PYTHON"
-elif [ -x "$HOME/BrickHouse/laya-test/.venv/bin/python" ]; then
-  PYTHON="$HOME/BrickHouse/laya-test/.venv/bin/python"
 elif [ -x "$ROOT/.venv/bin/python" ]; then
   PYTHON="$ROOT/.venv/bin/python"
 else

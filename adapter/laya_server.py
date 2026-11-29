@@ -18,6 +18,7 @@ from typing import Any
 import laya
 
 MODEL_NAME = os.environ.get("LAYA_MODEL", "convaiinnovations/laya-typed-decisions")
+MODEL_REVISION = os.environ.get("LAYA_REVISION", "").strip() or None
 DEVICE = os.environ.get("LAYA_DEVICE", "cpu")
 INSTANCE_TOKEN = os.environ.get("LAYAVIEW_INSTANCE_TOKEN", "")
 # /healthz proves which adapter instance is answering without handing out the instance token itself:
@@ -28,10 +29,13 @@ BODY_LIMIT = 16 * 1024 * 1024
 PREDICT_LOCK = threading.Lock()
 LOOPBACK_HOST = re.compile(r"^(127\.0\.0\.1|\[::1\]|([a-z0-9-]+\.)*localhost)(:\d+)?$", re.IGNORECASE)
 
-print(json.dumps({"event": "loading", "model": MODEL_NAME, "device": DEVICE}), flush=True)
+print(json.dumps({"event": "loading", "model": MODEL_NAME, "revision": MODEL_REVISION, "device": DEVICE}), flush=True)
 with warnings.catch_warnings(record=True) as captured_load_warnings:
     warnings.simplefilter("always")
-    AGENT = laya.load(MODEL_NAME, device=DEVICE)
+    load_kwargs: dict[str, Any] = {"device": DEVICE}
+    if MODEL_REVISION:
+        load_kwargs["revision"] = MODEL_REVISION
+    AGENT = laya.load(MODEL_NAME, **load_kwargs)
 LOAD_WARNINGS = [str(item.message) for item in captured_load_warnings]
 for message in LOAD_WARNINGS:
     print(json.dumps({"event": "runtime_warning", "phase": "load", "message": message}), file=sys.stderr, flush=True)
@@ -114,7 +118,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed_request():
             return
         if self.path == "/healthz":
-            self.send_json(200, {"ok": True, "backend": "laya", "model": MODEL_NAME, "device": DEVICE, "instance": INSTANCE_FINGERPRINT, "runtime": runtime_metadata(LOAD_WARNINGS)})
+            self.send_json(200, {"ok": True, "backend": "laya", "model": MODEL_NAME, "revision": MODEL_REVISION, "device": DEVICE, "instance": INSTANCE_FINGERPRINT, "runtime": runtime_metadata(LOAD_WARNINGS)})
             return
         self.send_json(404, {"error": "not found"})
 

@@ -9,7 +9,7 @@ LAYA_PORT="${LAYAVIEW_CANARY_LAYA_PORT:-4878}"
 VIEW_PORT="${LAYAVIEW_CANARY_VIEW_PORT:-4877}"
 MODEL="${LAYA_MODEL:-convaiinnovations/laya-typed-decisions}"
 DEVICE="${LAYA_DEVICE:-cpu}"
-HF_HOME="${HF_HOME:-$HOME/BrickHouse/models/huggingface}"
+HF_HOME="${HF_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/huggingface}"
 export HF_HOME
 
 if [ ! -x "$PYTHON" ]; then

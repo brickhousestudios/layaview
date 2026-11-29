@@ -32,11 +32,11 @@ async function laya(t: Hooks, reply: (seen: Seen) => { status?: number; headers?
   return { seen, url: `http://127.0.0.1:${port}/v1/systemone` };
 }
 
-async function proxy(t: Hooks, layaEndpoint: string, { dir = mkdtempSync(join(tmpdir(), "layaview-")) } = {}) {
-  const made = createJeview({ dir, layaEndpoint });
+async function proxy(t: Hooks, layaEndpoint: string, { dir = mkdtempSync(join(tmpdir(), "layaview-")), allowHost }: { dir?: string; allowHost?: string } = {}) {
+  const made = createJeview({ dir, layaEndpoint, ...(allowHost ? { allowHost } : {}) });
   t.after(() => { made.server.close(); rmSync(dir, { recursive: true, force: true }); });
   const port = await listen(made.server);
-  return { ...made, dir, base: `http://127.0.0.1:${port}` };
+  return { ...made, dir, port, base: `http://127.0.0.1:${port}` };
 }
 
 const question = { type: "choice", instructions: "What kind of message is `ticket`?", criteria: { bug_report: "a report of something broken", none: "none of the listed options fits" } };
@@ -433,4 +433,28 @@ test("the local guide and metadata are Laya-native: no key gate, TypeSafe endpoi
   assert.ok(!("keyed" in meta));
   await fetch(`${base}/v1/systemone`, { method: "POST", body: layaBody });
   assert.equal((await records(base)).records[0]!.cost, null);
+});
+
+test("allowHost permits one explicit hostname (e.g. Tailscale Serve) while still rejecting other non-loopback hosts", async (t) => {
+  const upstream = await laya(t, () => ({ body: layaAnswer }));
+  const { port } = await proxy(t, upstream.url, { allowHost: "node.tail1234.ts.net" });
+  const raw = (host: string, path = "/_/api/records", method = "GET", headers: Record<string, string> = {}) => new Promise<number>((accept, reject) => {
+    const req = httpRequest({ host: "127.0.0.1", port, path, method, headers: { host, ...headers } }, (res) => { res.resume(); res.on("end", () => accept(res.statusCode ?? 0)); });
+    req.on("error", reject);
+    req.end();
+  });
+  assert.equal(await raw("node.tail1234.ts.net"), 200);
+  assert.equal(await raw("node.tail1234.ts.net:443"), 200);
+  assert.equal(await raw("other.tail1234.ts.net"), 403);
+  assert.equal(await raw("evil.example"), 403);
+  assert.throws(() => createJeview({ dir: mkdtempSync(join(tmpdir(), "layaview-")), layaEndpoint: upstream.url, allowHost: "https://node.tail1234.ts.net" }), /bare hostname/);
+});
+
+test("malformed percent-encoding in the label path returns 400 unrecorded instead of 500", async (t) => {
+  const upstream = await laya(t, () => ({ body: layaAnswer }));
+  const { base } = await proxy(t, upstream.url);
+  const res = await fetch(`${base}/%E0%A4%A/v1/systemone`, { method: "POST", body: layaBody });
+  assert.equal(res.status, 400);
+  assert.equal(upstream.seen.length, 0);
+  assert.equal((await records(base)).records.length, 0);
 });
