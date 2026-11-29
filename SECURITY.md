@@ -15,8 +15,12 @@ against.
   only programs on the same machine can reach the port.
 - **The tailnet is the fence.** The only sanctioned remote route is
   Tailscale Serve on a private tailnet, which keeps access inside your own
-  devices. Never use Tailscale Funnel, a public reverse proxy, or a tunnel
-  that exposes Layaview to the open internet.
+  devices. Because Tailscale Serve preserves your node's `*.ts.net` `Host`
+  header when proxying to `127.0.0.1:4777`, start Layaview with
+  `--allow-host <node>.<tailnet>.ts.net` (or `LAYAVIEW_ALLOW_HOST`) so only
+  that exact tailnet hostname is accepted alongside loopback. Never use
+  Tailscale Funnel, a public reverse proxy, or a tunnel that exposes
+  Layaview to the open internet.
 - **Records are sensitive.** Every call is stored whole — request and
   response — in a local SQLite database. The data directory is mode `0700`
   and the database `0600`, but anyone or anything with local access to the

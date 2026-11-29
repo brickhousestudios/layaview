@@ -24,11 +24,16 @@ class FakeAgent:
 
 
 fake_agent = FakeAgent()
+load_calls = []
 fake_laya = types.ModuleType("laya")
-fake_laya.load = lambda model, device="cpu": fake_agent
+def fake_load(model, **kwargs):
+    load_calls.append((model, kwargs))
+    return fake_agent
+fake_laya.load = fake_load
 sys.modules["laya"] = fake_laya
 import os
 os.environ["LAYAVIEW_INSTANCE_TOKEN"] = "test-instance-token"
+os.environ["LAYA_REVISION"] = "deadbeef1234"
 
 module_path = Path(__file__).resolve().parents[1] / "adapter" / "laya_server.py"
 spec = importlib.util.spec_from_file_location("layaview_laya_adapter_test", module_path)
@@ -64,6 +69,8 @@ class AdapterTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(value["backend"], "laya")
         self.assertEqual(value["model"], "convaiinnovations/laya-typed-decisions")
+        self.assertEqual(value["revision"], "deadbeef1234")
+        self.assertEqual(load_calls[-1], ("convaiinnovations/laya-typed-decisions", {"device": "cpu", "revision": "deadbeef1234"}))
         # /healthz carries only a fingerprint of the instance token, never the token itself:
         # a launcher that started the adapter can check it is the instance it started, and a
         # caller that merely reads /healthz learns nothing it could replay.

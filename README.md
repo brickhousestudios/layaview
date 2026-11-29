@@ -42,9 +42,9 @@ uv pip install --python .venv/bin/python -r adapter/requirements.txt
 
 See [adapter/README.md](adapter/README.md) for the adapter details.
 
-The adapter loads the model `convaiinnovations/laya-typed-decisions` from Hugging Face. No model revision is pinned by default, so a fresh install can pick up a changed checkpoint: pin a vetted revision yourself (for example with `LAYA_MODEL` pointing at a revision-qualified model id, or a local model directory) before relying on the adapter's answers.
+The adapter loads the model `convaiinnovations/laya-typed-decisions` from Hugging Face. No model revision is pinned by default, so a fresh install can pick up a changed checkpoint: pin a vetted revision with `LAYA_REVISION=<commit-sha>` (or point `LAYA_MODEL` at a local model directory) before relying on the adapter's answers.
 
-On the Lenovo BrickHouse node, the launcher can reuse the existing Laya environment:
+To start both the local Laya adapter and the viewer together (using `.venv` or `LAYAVIEW_PYTHON`):
 
 ```sh
 ./scripts/run-layaview.sh
@@ -107,6 +107,7 @@ Do not expose Layaview or the adapter on a public interface. Recorded calls may 
 - `--port 4777`
 - `--dir ~/.local/share/layaview`
 - `--laya-endpoint http://127.0.0.1:4778/v1/systemone`
+- `--allow-host <hostname>` (or `LAYAVIEW_ALLOW_HOST`) — allow one additional exact `Host` / `Origin` hostname (for example a private Tailscale Serve `*.ts.net` name) while keeping the server bound to `127.0.0.1`
 
 `--jev-endpoint` remains a compatibility alias for `--laya-endpoint`; do not use both at once.
 

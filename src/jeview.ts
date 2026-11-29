@@ -36,9 +36,6 @@ const ADAPTER_TIMEOUT_MS = 300_000;
 // the names this machine goes by. Any name ending in .localhost is one of them: that ending is reserved for the machine
 // itself, so no other site can have it, and http://layaview.localhost:4777/ opens the viewer with no hosts entry
 const LOOPBACK = /^(127\.0\.0\.1|\[::1\]|([a-z0-9-]+\.)*localhost)(:\d+)?$/;
-/** A page on another site can POST here without asking first. A browser names the page's site in Origin ("null" for
- * a sandboxed one); a caller that is not a page sends none. */
-const foreign = (origin: string | undefined) => origin !== undefined && !LOOPBACK.test(origin.replace(/^https?:\/\//, ""));
 const UI_TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8" };
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'";
 
@@ -309,13 +306,18 @@ A record's "key" is the sha256 of the exact body sent to Laya.
 `;
 }
 
-export type JeviewOptions = { dir: string; layaEndpoint?: string; jevEndpoint?: string; port?: number; fetch?: typeof fetch; ui?: string | URL };
+export type JeviewOptions = { dir: string; layaEndpoint?: string; jevEndpoint?: string; port?: number; allowHost?: string; fetch?: typeof fetch; ui?: string | URL };
 export type Jeview = { server: Server; store: JeviewStore };
 
 export function createJeview(options: JeviewOptions): Jeview {
   const endpoint = new URL(options.layaEndpoint ?? options.jevEndpoint ?? LAYA_ENDPOINT);
   if (endpoint.protocol !== "https:" && endpoint.protocol !== "http:") throw Error(`layaview: the Laya endpoint must be an http(s) URL, not ${endpoint.protocol}`);
   if (options.port !== undefined && LOOPBACK.test(endpoint.hostname) && Number(endpoint.port || 80) === options.port) throw Error(`layaview: the Laya endpoint ${endpoint.origin} is this proxy`);
+  const rawAllowHost = options.allowHost?.trim().toLowerCase() ?? "";
+  if (rawAllowHost && !/^[a-z0-9.-]+$/.test(rawAllowHost)) throw Error(`layaview: --allow-host must be a bare hostname (for example my-node.tail1234.ts.net), not ${JSON.stringify(options.allowHost)}`);
+  const extraHost = rawAllowHost || null;
+  const hostAllowed = (host: string) => LOOPBACK.test(host) || (extraHost !== null && host.toLowerCase().replace(/:\d+$/, "") === extraHost);
+  const originForeign = (origin: string | undefined) => origin !== undefined && !hostAllowed(origin.replace(/^https?:\/\//, ""));
   const layaEndpoint = endpoint.href, request = options.fetch ?? fetch, store = new JeviewStore(options.dir);
   const ui = resolve(fileURLToPath(options.ui ?? new URL("../ui/", import.meta.url)));
 
@@ -401,19 +403,21 @@ export function createJeview(options: JeviewOptions): Jeview {
   const server = createServer((req, res) => {
     void (async () => {
       // Host allowlist against DNS rebinding: a page on another site must not read the records through a local name.
-      if (!LOOPBACK.test(req.headers.host ?? "")) return send(res, 403, { error: "Host not allowed" });
+      if (!hostAllowed(req.headers.host ?? "")) return send(res, 403, { error: "Host not allowed" });
       const url = new URL(req.url ?? "/", "http://proxy");
       // a Laya request: POST .../v1/systemone; whatever comes before names the run
       if (url.pathname.endsWith(LAYA_PATH) && !url.pathname.startsWith("/_/")) {
         if (req.method !== "POST") return send(res, 405, { error: "Laya requests are POSTed" });
-        if (foreign(req.headers.origin)) return send(res, 403, { error: "Laya requests cannot come from a page on another site" }); // refused unrecorded: such a page could otherwise fill the database
-        const segments = url.pathname.slice(0, -LAYA_PATH.length).split("/").filter(Boolean).map(decodeURIComponent);
+        if (originForeign(req.headers.origin)) return send(res, 403, { error: "Laya requests cannot come from a page on another site" }); // refused unrecorded: such a page could otherwise fill the database
+        let segments: string[];
+        try { segments = url.pathname.slice(0, -LAYA_PATH.length).split("/").filter(Boolean).map(decodeURIComponent); }
+        catch { return send(res, 400, { error: "layaview: malformed percent-encoding in label path" }); }
         if (segments.at(-1) === "typesafe" || segments.at(-1) === "laya") segments.pop(); // compatibility/vendor path segment
         return ask(req, res, segments.join("/"));
       }
       if (url.pathname === "/_/api/ingest") {
         if (req.method !== "POST") return send(res, 405, { error: "Imported history is POSTed to /_/api/ingest" });
-        if (foreign(req.headers.origin) || req.headers["sec-fetch-site"] === "cross-site") return send(res, 403, { error: "The ingest API is not for pages on other sites" });
+        if (originForeign(req.headers.origin) || req.headers["sec-fetch-site"] === "cross-site") return send(res, 403, { error: "The ingest API is not for pages on other sites" });
         return ingest(req, res);
       }
       if (req.method !== "GET") return send(res, 405, { error: "Send live Laya requests to /v1/systemone or imported history to /_/api/ingest" });
