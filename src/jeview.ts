@@ -245,6 +245,13 @@ Layaview is a gateway, not a model: it sits between a System One-shaped client a
 goes to that adapter, Laya's answer goes back to the caller, and the call is kept whole (what was asked, what Laya
 answered) in a SQLite database on this machine. By default both Layaview and the Laya adapter stay on loopback.
 
+## Security: local only, no authentication
+
+Layaview has no authentication: anything that can reach this port can read the records, send requests and import
+history. Keep it on loopback. Never bind 0.0.0.0, and never expose it through Tailscale Funnel or a public
+reverse proxy; Tailscale Serve on a private tailnet is the only sanctioned remote route. Treat the records
+database as sensitive. See SECURITY.md in the repository for the full model.
+
 ## Send Laya decision requests here
 
 Send ${origin}/v1/systemone a JSON body { model, state, questions }. To group requests under a project or label, add it

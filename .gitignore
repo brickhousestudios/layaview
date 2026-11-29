@@ -5,3 +5,8 @@ node_modules/
 __pycache__/
 *.pyc
 .venv/
+*.log
+.env
+.env.*
+*.tar.gz
+*.zip

@@ -14,6 +14,16 @@ Laya typed-decisions model
 
 The fork started from Jeview commit `495a4e43e9d67e495a66ab0d9e55ac1c5c4040d6`. The original MIT license and attribution are preserved. See [UPSTREAM.md](UPSTREAM.md).
 
+## Security and deployment — read this first
+
+Layaview is **loopback-only by design and has no authentication**. The viewer, the records API, the ingest endpoint, and the adapter's decision endpoint are open to anything that can reach the port — that is safe only because the port is `127.0.0.1` on your own machine.
+
+- **Never bind `0.0.0.0`** or any public interface.
+- **Never expose Layaview through Tailscale Funnel or a public reverse proxy.** The only sanctioned remote route is Tailscale Serve on a private tailnet, where the tailnet itself is the fence.
+- **Treat the records database as sensitive.** Every call is stored whole, request and response. Imported history is caller-supplied and unverified, and is marked that way in every record.
+
+The full model, including its honest limits, is in [SECURITY.md](SECURITY.md).
+
 ## What Layaview does
 
 A client sends a System One-shaped body `{ model, state, questions }`. Layaview forwards the exact body to the configured Laya adapter, returns Laya's answer, adds one event id per answer, stores the call in a local SQLite database, and draws the decisions live.
@@ -22,7 +32,17 @@ Laya inference remains a separate process. Layaview owns visualization, history,
 
 ## Run it
 
-Layaview needs Node 24 or later. The included adapter needs a Python environment with Laya and a CPU-compatible PyTorch install. See [adapter/README.md](adapter/README.md).
+Layaview needs Node 24 or later. The included adapter needs a Python environment with Laya and a CPU-compatible PyTorch install. The adapter's dependencies are pinned exactly in [adapter/requirements.txt](adapter/requirements.txt); install the CPU torch wheel first, then the pinned set:
+
+```sh
+uv venv .venv --python 3.11
+uv pip install --python .venv/bin/python torch==2.2.2 --index-url https://download.pytorch.org/whl/cpu
+uv pip install --python .venv/bin/python -r adapter/requirements.txt
+```
+
+See [adapter/README.md](adapter/README.md) for the adapter details.
+
+The adapter loads the model `convaiinnovations/laya-typed-decisions` from Hugging Face. No model revision is pinned by default, so a fresh install can pick up a changed checkpoint: pin a vetted revision yourself (for example with `LAYA_MODEL` pointing at a revision-qualified model id, or a local model directory) before relying on the adapter's answers.
 
 On the Lenovo BrickHouse node, the launcher can reuse the existing Laya environment:
 

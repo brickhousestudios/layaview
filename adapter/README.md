@@ -16,9 +16,13 @@ Use Python 3.10 or newer; Laya 0.3.14 will not install on the macOS system Pytho
 
 ```sh
 uv venv .venv --python 3.11
-uv pip install --python .venv/bin/python torch --index-url https://download.pytorch.org/whl/cpu
-uv pip install --python .venv/bin/python laya==0.3.14
+uv pip install --python .venv/bin/python torch==2.2.2 --index-url https://download.pytorch.org/whl/cpu
+uv pip install --python .venv/bin/python -r adapter/requirements.txt
 ```
+
+The pinned set lives in [requirements.txt](requirements.txt); torch is installed separately first so it comes from the CPU wheel index.
+
+The adapter loads `convaiinnovations/laya-typed-decisions` from Hugging Face (override with `LAYA_MODEL`). No revision is pinned by default: pin a vetted model revision before relying on the adapter's answers.
 
 Run directly:
 

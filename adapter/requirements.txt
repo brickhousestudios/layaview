@@ -1,0 +1,8 @@
+# Pinned Python dependencies for the Laya adapter.
+# torch must be the CPU wheel: install it first from the PyTorch CPU index,
+# then install this file. See the install section in adapter/README.md.
+laya==0.3.14
+torch==2.2.2
+transformers==4.57.6
+tokenizers==0.22.2
+numpy==1.26.4
