@@ -77,7 +77,7 @@ Every answer comes back with an event id in `events`. When a later call follows 
 
 `Layaview-Display` can select a display field from structured choice criteria. Legacy `Jeview-Trigger` and `Jeview-Display` headers remain accepted for upstream compatibility, but neither spelling is forwarded to Laya.
 
-Agents and scripts can read `http://127.0.0.1:4777/llms.txt` for the live contract.
+Agents and scripts can read `http://127.0.0.1:4777/llms.txt` for the live contract. Agents using Layaview start with [SKILL.md](SKILL.md); agents changing the repo start with [AGENTS.md](AGENTS.md).
 
 ## Import transcript or history
 
