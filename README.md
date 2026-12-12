@@ -12,6 +12,12 @@ local Laya adapter 127.0.0.1:4778
 Laya typed-decisions model
 ```
 
+## What is Laya?
+
+Laya ([`convaiinnovations/laya-typed-decisions`](https://huggingface.co/convaiinnovations/laya-typed-decisions)) is not a chat model. It is a small typed decision model: you give it some state and a set of typed questions (pick one of these options, score this, yes or no), and it returns an answer with a probability for each question in one forward pass. There is no text generation and no sampling. It runs on CPU.
+
+That makes it useful as a fast local judge or router inside an agent loop, and Layaview is the window onto it: every decision is recorded, searchable, and drawn as a live graph, with follow-up calls linked to the answer that caused them.
+
 The fork started from Jeview commit `495a4e43e9d67e495a66ab0d9e55ac1c5c4040d6`. The original MIT license and attribution are preserved. See [UPSTREAM.md](UPSTREAM.md).
 
 ## Security and deployment — read this first

@@ -1,6 +1,6 @@
 {
   "name": "layaview",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "A local-first live visualizer for Laya decision-model calls, forked from Jeview.",
   "license": "MIT",
