@@ -14,6 +14,8 @@ Layaview is a local-first visualizer for Laya decision models, derived from Jevi
 - `demo/`: sample clients that drive the running viewer.
 - `test/jeview.test.ts`: server contract tests against a stand-in Laya endpoint.
 - `llms.txt`: generated agent-facing runtime contract.
+- `SKILL.md`: guide for agents that use a running Layaview (not for changing this repo).
+- `CLAUDE.md`: pointer to this file for Claude Code.
 - `UPSTREAM.md`: fork provenance and sync boundary.
 
 ## Check your work
