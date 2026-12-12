@@ -66,3 +66,25 @@ Laya's answers and refusals are recorded, and so are 502s. The 400s, 413s and 40
 - GET http://127.0.0.1:4777/_/api/search?q=<words>: ids of calls whose provenance, label, trigger, request or response contains every word.
 
 A record's "key" is the sha256 of the exact body sent to Laya.
+
+## Clear recorded history
+
+POST http://127.0.0.1:4777/_/api/reset with content-type application/json and { "confirm": "clear-history" }. Layaview first backs the
+whole database up to backups/ beside it (0600), then clears the recorded calls, and answers { cleared, backup }. Call ids
+keep counting up, so an event id from before the reset never names a later call. Requests from another origin, including
+another port on this machine, are refused with 403. The viewer's Layout menu has the same control, plus Reset view.
+
+## Diagnose and repair the setup
+
+npm run doctor (or scripts/doctor.sh) checks Node, Python, the adapter's pinned packages, the model revision pin, the local
+model cache, ports 4777/4778, loopback-only exposure, Tailscale Funnel and data permissions, without loading the model.
+--json gives machine-readable output; it exits 1 when a check fails. npm run shots shows the fixes; --apply makes the safe
+ones; --apply --install also creates ./.venv with the pinned adapter packages. The launchers run a guard first. An MCP
+server (node mcp/server.ts) offers the same as tools: layaview_doctor, layaview_guard, layaview_shots_plan and
+layaview_shots_apply (needs confirm: true).
+
+## WebMCP tools (experimental)
+
+In a browser with WebMCP (navigator.modelContext), the viewer page registers tools for an agent in that browser:
+layaview_list_recent, layaview_search_calls, layaview_read_record, layaview_reset_view and layaview_clear_history (needs
+confirm: "clear-history"). They call this viewer's own API only.

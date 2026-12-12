@@ -7,6 +7,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%23ff5c00'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/_/ui/app.css">
 <script src="/_/ui/app.js" defer></script>
+<script src="/_/ui/webmcp.js" defer></script>
 </head>
 <body>
 <canvas id="map" aria-label="Live map of Laya calls: Laya in the centre, the questions it is asked around it, and the answers it gave around each question"></canvas>
@@ -69,6 +70,20 @@
     <span class="words"><b>Auto zoom</b><span class="note">Keep the whole map in view. Zooming or panning turns it off; a double click turns it back on.</span></span>
     <span class="switch" aria-hidden="true"></span>
   </button>
+  <div class="reset">
+    <p class="eyebrow">Reset</p>
+    <div class="reset-buttons">
+      <button id="reset-view" class="ghost small" type="button" data-tip="Put this browser's view back to its defaults: layout switches, moved questions, run filter, search">Reset view</button>
+      <button id="clear-history" class="ghost small danger" type="button">Clear history…</button>
+    </div>
+    <div id="clear-confirm" class="clear-confirm" hidden>
+      <p class="note" id="clear-words">Layaview backs the whole database up into backups/ beside it, then clears every recorded call. The backup is kept.</p>
+      <div class="reset-buttons">
+        <button id="clear-yes" class="ghost small danger" type="button">Back up and clear</button>
+        <button id="clear-no" class="ghost small" type="button">Cancel</button>
+      </div>
+    </div>
+  </div>
 </div>
 <footer class="foot">
   <div class="zoom">

@@ -434,7 +434,8 @@
     }
     return restored;
   }
-  addEventListener("pagehide", () => { if (world.kinds.size) saveLayout(); });
+  let resetting = false; // a view reset clears the saved layout; leaving the page must not write it straight back
+  addEventListener("pagehide", () => { if (world.kinds.size && !resetting) saveLayout(); });
 
   /** What the arrangement depends on: which questions and answers are on the map, and the space for it. */
   const shape = () => `${kept().map((k) => `${k.key}:${[...k.options.keys()].join(",")}`).join("|")}#${Math.round(world.area.l)},${Math.round(world.area.r)},${Math.round(world.area.b)}`;
@@ -1181,6 +1182,36 @@
     tip.style.top = `${r.bottom + 8 + tip.offsetHeight > innerHeight ? r.top - tip.offsetHeight - 8 : r.bottom + 8}px`;
   });
   document.addEventListener("pointerout", (event) => { if (event.target.closest?.("[data-tip]")) hideTip(); });
+
+  // ---------- reset ----------
+  // Reset view puts this browser's view back to its defaults: the layout switches, hand-moved questions, the run
+  // filter, a search, an open call. Clear history is the server's: it backs the whole database up first, then clears
+  // the recorded calls. Both reload the page. webmcp.js reaches the same two through window.layaviewReset.
+  const VIEW_KEYS = ["traces", "dedupe", "colours", "autozoom", "layout"];
+  function reload() { history.replaceState(null, "", location.pathname); location.reload(); }
+  function resetView() {
+    resetting = true;
+    for (const name of VIEW_KEYS) { try { localStorage.removeItem(`jeview.${name}`); } catch { /* nothing was remembered */ } }
+    reload();
+  }
+  async function clearHistory() {
+    const response = await fetch("/_/api/reset", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ confirm: "clear-history" }) });
+    const value = await response.json().catch(() => ({}));
+    if (!response.ok) throw Error(value.error ?? `status ${response.status}`);
+    return value;
+  }
+  window.layaviewReset = { view: resetView, clearHistory, reload };
+  $("#reset-view").addEventListener("click", resetView);
+  $("#clear-history").addEventListener("click", () => { $("#clear-confirm").hidden = false; $("#clear-yes").disabled = false; });
+  $("#clear-no").addEventListener("click", () => { $("#clear-confirm").hidden = true; });
+  $("#clear-yes").addEventListener("click", async () => {
+    $("#clear-yes").disabled = true;
+    try {
+      const { cleared, backup } = await clearHistory();
+      $("#clear-words").replaceChildren(`Cleared ${plural(cleared, "call")}. Backup: `, h("span", { class: "mono" }, backup));
+      setTimeout(reload, 1500);
+    } catch (error) { $("#clear-words").textContent = `Nothing was cleared: ${error.message}`; $("#clear-yes").disabled = false; }
+  });
 
   // ---------- live ----------
   let drawn = false, fresh = []; // calls read and not yet shown: kept across polls, so a page that failed loses none of the pages before it

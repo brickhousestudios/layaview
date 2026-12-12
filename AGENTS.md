@@ -9,10 +9,16 @@ Layaview is a local-first visualizer for Laya decision models, derived from Jevi
 - `jeview.ts`: compatibility launcher.
 - `launch.sh`: Node launcher.
 - `adapter/laya_server.py`: loopback Python Laya inference adapter.
-- `scripts/run-layaview.sh`: full-stack local launcher.
+- `scripts/run-layaview.sh`: full-stack local launcher. Runs the guard (`shots.ts guard --stack`) before anything starts.
+- `src/doctor.ts`: doctor checks, the launch guard, and shots (safe fixes). Never loads, imports or calls the model.
+- `doctor.ts`, `shots.ts`: their CLIs (`npm run doctor`, `npm run shots`). `scripts/doctor.sh` runs the doctor even on an old Node.
+- `scripts/find-node.sh`: finds Node 24+ for the shell launchers.
+- `mcp/server.ts`: dependency-free stdio MCP server exposing doctor, guard and shots. Fix tools require `confirm: true`.
+- `ui/webmcp.js`: experimental WebMCP tools, registered only when `navigator.modelContext` exists; same-origin API only.
 - `ui/`: viewer, plain JavaScript with no build step.
 - `demo/`: sample clients that drive the running viewer.
-- `test/jeview.test.ts`: server contract tests against a stand-in Laya endpoint.
+- `test/jeview.test.ts`: server contract tests against a stand-in Laya endpoint, plus the reset endpoint and WebMCP tools.
+- `test/doctor.test.ts`, `test/mcp.test.ts`: doctor checks, guard, shots, and the MCP server over stdio.
 - `llms.txt`: generated agent-facing runtime contract.
 - `SKILL.md`: guide for agents that use a running Layaview (not for changing this repo).
 - `CLAUDE.md`: pointer to this file for Claude Code.
@@ -25,6 +31,7 @@ npm install
 npm run typecheck
 npm run check:pages
 npm test
+npm run test:python
 python3 -m py_compile adapter/laya_server.py
 git diff --check
 ```
@@ -44,7 +51,9 @@ Ordinary tests must not call TypeSafe or download a model. Real Laya inference i
 - **Loopback only by default.** Keep the viewer and included adapter on `127.0.0.1`; a change that broadens this trust boundary requires explicit review.
 - **No telemetry or third-party browser resources.** The viewer CSP remains self-contained.
 - **Recorded data is untrusted.** Build UI from DOM nodes/text rather than HTML strings.
-- **Keep local data private.** The SQLite directory stays `0700`; the database stays `0600`.
+- **Keep local data private.** The SQLite directory stays `0700`; the database stays `0600`; history backups too.
+- **The doctor never boots the model.** Checks read versions, folders and ports only. Shots never delete anything, and install packages only into `./.venv` with an explicit `--install`.
+- **Clearing history backs up first** and is refused from any origin but the viewer's own.
 - **Do not fake local cost.** Local Laya input-token metadata may be retained, but TypeSafe pricing must not be applied.
 - **Preserve event semantics.** Event ids remain `<call>:<question>`; a later `Layaview-Trigger` grows a branch from that exact answer.
 - **Preserve compatibility deliberately.** Legacy Jeview trigger/display headers and `--jev-endpoint` remain aliases unless a later migration explicitly removes them.

@@ -20,6 +20,13 @@ if [ -z "$PYTHON" ] || [ ! -x "$PYTHON" ]; then
   echo "Layaview: no Python runtime found. Set LAYAVIEW_PYTHON to the Laya environment." >&2
   exit 1
 fi
+if ! NODE="$("$ROOT/scripts/find-node.sh")"; then
+  echo "Layaview needs Node 24 or later. Install it from https://nodejs.org/ or with: nvm install 24" >&2
+  exit 1
+fi
+# Pre-flight guard for the whole stack: non-loopback binds, Tailscale Funnel, private data, adapter packages on
+# their pins. It reads package versions only and never loads the model. `npm run doctor` explains anything it blocks.
+LAYAVIEW_PYTHON="$PYTHON" LAYAVIEW_PORT="$LAYAVIEW_PORT" LAYA_PORT="$LAYA_PORT" "$NODE" "$ROOT/shots.ts" guard --stack -- "$@" || exit 1
 if ! "$PYTHON" -c 'import laya' >/dev/null 2>&1; then
   echo "Layaview: $PYTHON does not have the laya package. See adapter/README.md." >&2
   exit 1

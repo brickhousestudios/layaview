@@ -29,6 +29,16 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:4777/   # expect 200
 
 Check health before claiming the stack works. Pin a vetted model revision with `LAYA_REVISION=<commit-sha>` for repeatable answers.
 
+If anything fails, run the doctor before touching the model. It never loads it:
+
+```sh
+npm run doctor -- --json     # every check: pass/warn/fail, detail, exact fix; exit 1 on a fail
+npm run shots                # what can be fixed safely (changes nothing)
+npm run shots -- --apply     # fix permissions; add --install to set up ./.venv (ask the user first)
+```
+
+The same is available as an MCP server: `node mcp/server.ts` with tools `layaview_doctor`, `layaview_guard`, `layaview_shots_plan`, `layaview_shots_apply` (needs `confirm: true`; only after the user agrees).
+
 ## Ask a question
 
 POST `{ model, state, questions }` to `http://127.0.0.1:4777/<label>/v1/systemone`. The label groups a run in the viewer.
@@ -67,5 +77,11 @@ POST `{ source, request, label?, trigger? }` to `http://127.0.0.1:4777/_/api/ing
 - `GET /_/api/records?ids=<id>,<id>` - named calls
 - `GET /_/api/records/<id>` - one full call
 - `GET /_/api/search?q=<words>` - ids of matching calls
+
+## Reset
+
+Clearing recorded history is the user's call. With their agreement: `POST /_/api/reset` with content-type `application/json` and `{ "confirm": "clear-history" }`. Layaview backs the database up to `backups/` first and answers `{ cleared, backup }`. Call ids keep counting up.
+
+**WebMCP (experimental):** in a browser with `navigator.modelContext`, the viewer page itself registers `layaview_list_recent`, `layaview_search_calls`, `layaview_read_record`, `layaview_reset_view`, and `layaview_clear_history` (needs `confirm: "clear-history"`).
 
 Preserve wrong or surprising answers as recorded. Do not tune the viewer or rewrite records to hide model mistakes.

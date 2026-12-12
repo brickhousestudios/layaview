@@ -8,7 +8,7 @@
 // that question as a branch off the answer that led to it. Layaview's own headers are dropped before Laya, and the
 // body goes to the adapter byte for byte.
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -215,6 +215,27 @@ export class JeviewStore {
     if (value === null) this.db.prepare("DELETE FROM settings WHERE name = ?").run(name);
     else this.db.prepare("INSERT INTO settings (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value").run(name, value);
   }
+  /** Back the whole database up into backups/ beside it (folder 0700, file 0600), then clear the recorded calls.
+   * Nothing is destroyed: the backup is a complete SQLite database. Call ids keep counting up past the cleared ones,
+   * so an event id from before the reset never names a later call. Settings are kept. */
+  clearHistory(): { cleared: number; backup: string } {
+    const backups = join(this.dir, "backups");
+    mkdirSync(backups, { recursive: true, mode: 0o700 });
+    chmodSync(backups, 0o700);
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    let backup = join(backups, `layaview-${stamp}.sqlite`);
+    for (let n = 2; existsSync(backup); n++) backup = join(backups, `layaview-${stamp}-${n}.sqlite`);
+    this.db.prepare("VACUUM INTO ?").run(backup);
+    chmodSync(backup, 0o600);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const cleared = this.count();
+      this.db.exec(`INSERT INTO counters (name, value) VALUES ('call', (SELECT COALESCE(MAX(id), 0) FROM calls)) ON CONFLICT (name) DO UPDATE SET value = MAX(value, excluded.value);
+        DELETE FROM calls;`);
+      this.db.exec("COMMIT");
+      return { cleared, backup };
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
+  }
   private closed = false;
   close() { if (!this.closed) { this.closed = true; this.db.close(); } } // the server may be closed more than once
 }
@@ -303,6 +324,28 @@ Laya's answers and refusals are recorded, and so are 502s. The 400s, 413s and 40
 - GET ${origin}/_/api/search?q=<words>: ids of calls whose provenance, label, trigger, request or response contains every word.
 
 A record's "key" is the sha256 of the exact body sent to Laya.
+
+## Clear recorded history
+
+POST ${origin}/_/api/reset with content-type application/json and { "confirm": "clear-history" }. Layaview first backs the
+whole database up to backups/ beside it (0600), then clears the recorded calls, and answers { cleared, backup }. Call ids
+keep counting up, so an event id from before the reset never names a later call. Requests from another origin, including
+another port on this machine, are refused with 403. The viewer's Layout menu has the same control, plus Reset view.
+
+## Diagnose and repair the setup
+
+npm run doctor (or scripts/doctor.sh) checks Node, Python, the adapter's pinned packages, the model revision pin, the local
+model cache, ports 4777/4778, loopback-only exposure, Tailscale Funnel and data permissions, without loading the model.
+--json gives machine-readable output; it exits 1 when a check fails. npm run shots shows the fixes; --apply makes the safe
+ones; --apply --install also creates ./.venv with the pinned adapter packages. The launchers run a guard first. An MCP
+server (node mcp/server.ts) offers the same as tools: layaview_doctor, layaview_guard, layaview_shots_plan and
+layaview_shots_apply (needs confirm: true).
+
+## WebMCP tools (experimental)
+
+In a browser with WebMCP (navigator.modelContext), the viewer page registers tools for an agent in that browser:
+layaview_list_recent, layaview_search_calls, layaview_read_record, layaview_reset_view and layaview_clear_history (needs
+confirm: "clear-history"). They call this viewer's own API only.
 `;
 }
 
@@ -419,6 +462,20 @@ export function createJeview(options: JeviewOptions): Jeview {
         if (req.method !== "POST") return send(res, 405, { error: "Imported history is POSTed to /_/api/ingest" });
         if (originForeign(req.headers.origin) || req.headers["sec-fetch-site"] === "cross-site") return send(res, 403, { error: "The ingest API is not for pages on other sites" });
         return ingest(req, res);
+      }
+      if (url.pathname === "/_/api/reset") {
+        if (req.method !== "POST") return send(res, 405, { error: "Clearing history is POSTed to /_/api/reset" });
+        // Stricter than the other endpoints: only this viewer's own page, or a program on this machine (no Origin), may
+        // clear history. Another site, or another port on this machine, is refused. The JSON body also means a page
+        // elsewhere would need a CORS preflight, which Layaview never answers.
+        const origin = req.headers.origin, site = req.headers["sec-fetch-site"];
+        if ((origin !== undefined && origin.replace(/^https?:\/\//, "").toLowerCase() !== String(req.headers.host).toLowerCase()) || (site !== undefined && site !== "same-origin" && site !== "none")) return send(res, 403, { error: "Clearing history is only for this viewer's own page" });
+        if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return send(res, 415, { error: "layaview: send { \"confirm\": \"clear-history\" } as application/json" });
+        let body: Buffer;
+        try { body = await readBody(req, 4096); } catch (error) { return send(res, (error as { status?: number }).status ?? 400, { error: (error as Error).message }); }
+        const value = parse(body.toString("utf8"));
+        if (!object(value) || value.confirm !== "clear-history") return send(res, 400, { error: "layaview: clearing history needs { \"confirm\": \"clear-history\" }" });
+        return send(res, 200, store.clearHistory());
       }
       if (req.method !== "GET") return send(res, 405, { error: "Send live Laya requests to /v1/systemone or imported history to /_/api/ingest" });
       // a page on another site cannot read what the API answers, and should not get to make it search either; the viewer

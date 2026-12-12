@@ -5,7 +5,9 @@ import { createServer, request as httpRequest, type IncomingMessage, type Server
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
 
 import { createJeview, DATABASE, DECISION_EVENT_SCHEMA, llmsText, requestDisplay, summarize, type JeviewSummary } from "../src/jeview.ts";
 
@@ -457,4 +459,94 @@ test("malformed percent-encoding in the label path returns 400 unrecorded instea
   assert.equal(res.status, 400);
   assert.equal(upstream.seen.length, 0);
   assert.equal((await records(base)).records.length, 0);
+});
+
+test("clearing history backs the database up first, keeps ids increasing, and only this viewer's own page may ask", async (t) => {
+  const upstream = await laya(t, () => ({ body: layaAnswer }));
+  const { base, dir, port } = await proxy(t, upstream.url);
+  await fetch(`${base}/v1/systemone`, { method: "POST", body: layaBody });
+  await fetch(`${base}/v1/systemone`, { method: "POST", body: layaBody });
+  const reset = (headers: Record<string, string>, body = JSON.stringify({ confirm: "clear-history" }), method = "POST") => new Promise<{ status: number; body: string }>((accept, reject) => {
+    const req = httpRequest({ host: "127.0.0.1", port, path: "/_/api/reset", method, headers }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (chunk: Buffer) => chunks.push(chunk));
+      res.on("end", () => accept({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") }));
+    }).on("error", reject);
+    req.end(method === "GET" ? undefined : body);
+  });
+  const json = { "content-type": "application/json" };
+  // refused, and nothing cleared
+  assert.equal((await reset(json, undefined, "GET")).status, 405);
+  assert.equal((await reset({ ...json, origin: "https://attacker.example" })).status, 403);
+  assert.equal((await reset({ ...json, origin: "http://127.0.0.1:1" })).status, 403, "another port on this machine is another site");
+  assert.equal((await reset({ ...json, "sec-fetch-site": "cross-site" })).status, 403);
+  assert.equal((await reset({ ...json, "sec-fetch-site": "same-site" })).status, 403);
+  assert.equal((await reset({ "content-type": "text/plain" })).status, 415);
+  assert.equal((await reset(json, JSON.stringify({ confirm: true }))).status, 400);
+  assert.equal((await reset(json, "{")).status, 400);
+  assert.equal((await records(base)).records.length, 2);
+
+  const cleared = await reset({ ...json, origin: base, "sec-fetch-site": "same-origin" });
+  assert.equal(cleared.status, 200);
+  const outcome = JSON.parse(cleared.body) as { cleared: number; backup: string };
+  assert.equal(outcome.cleared, 2);
+  assert.equal(join(dir, "backups"), outcome.backup.slice(0, outcome.backup.lastIndexOf("/")));
+  assert.equal(statSync(outcome.backup).mode & 0o777, 0o600);
+  assert.equal(statSync(join(dir, "backups")).mode & 0o777, 0o700);
+  const backup = new DatabaseSync(outcome.backup, { readOnly: true });
+  assert.equal(Number(backup.prepare("SELECT COUNT(*) AS n FROM calls").get()!.n), 2);
+  backup.close();
+  assert.equal((await records(base)).records.length, 0);
+
+  await fetch(`${base}/v1/systemone`, { method: "POST", body: layaBody });
+  assert.deepEqual((await records(base)).records.map((r) => r.id), [3], "ids keep counting after a clear");
+  const again = JSON.parse((await reset(json)).body) as { cleared: number; backup: string };
+  assert.equal(again.cleared, 1);
+  assert.notEqual(again.backup, outcome.backup, "each clear keeps its own backup");
+});
+
+test("the WebMCP tools register only when navigator.modelContext exists, call the same-origin API, and need confirm to clear", async () => {
+  const source = readFileSync(new URL("../ui/webmcp.js", import.meta.url), "utf8");
+  const load = (navigator: object) => {
+    const sandbox: Record<string, unknown> = { navigator, console, setTimeout: (fn: () => void) => fn(), fetch: () => { throw Error("no network in this test"); } };
+    sandbox.globalThis = sandbox;
+    runInNewContext(source, sandbox);
+    return sandbox as { layaviewWebMCP: { register(context: unknown, fetchImpl: unknown, reset: unknown): string[] }; layaviewReset?: unknown };
+  };
+  assert.ok(load({}).layaviewWebMCP, "loads without WebMCP and registers nothing");
+
+  const registered: { name: string; execute(input: unknown): Promise<{ content: { text: string }[]; isError?: boolean }> }[] = [];
+  const page = load({ modelContext: { registerTool: (tool: never) => registered.push(tool) } });
+  assert.deepEqual([...registered.map((tool) => tool.name)], ["layaview_list_recent", "layaview_search_calls", "layaview_read_record", "layaview_reset_view", "layaview_clear_history"]);
+
+  const asked: { path: string; init?: { method?: string; body?: string } }[] = [];
+  const answers: Record<string, unknown> = {
+    "/_/api/records?latest=5": { records: [{ id: 7, label: "run", status: 200, questions: [{ id: "kind", choice: "bug_report" }] }] },
+    "/_/api/search?q=login%20bug": { ids: [7] },
+    "/_/api/records?ids=7": { records: [{ id: 7, label: "run", status: 200, questions: [] }] },
+    "/_/api/records/7": { summary: { id: 7 }, request: {}, response: {} },
+    "/_/api/reset": { cleared: 1, backup: "/data/backups/x.sqlite" },
+  };
+  const fetchImpl = async (path: string, init?: { method?: string; body?: string }) => { asked.push({ path, init }); return { ok: path in answers, status: path in answers ? 200 : 404, json: async () => answers[path] ?? { error: "not found" } }; };
+  let viewReset = 0, reloaded = 0;
+  const tools = Object.fromEntries((page.layaviewWebMCP as unknown as { tools(f: unknown, r: unknown): typeof registered }).tools(fetchImpl, { view: () => viewReset++, reload: () => reloaded++ }).map((tool) => [tool.name, tool]));
+  assert.match((await tools.layaview_list_recent!.execute({ limit: 5 })).content[0]!.text, /bug_report/);
+  assert.match((await tools.layaview_search_calls!.execute({ query: "login bug" })).content[0]!.text, /"id": 7/);
+  assert.match((await tools.layaview_read_record!.execute({ id: 7 })).content[0]!.text, /request/);
+  assert.equal((await tools.layaview_read_record!.execute({ id: "x" })).isError, true);
+  await tools.layaview_reset_view!.execute({});
+  assert.equal(viewReset, 1);
+
+  const before = asked.length;
+  assert.equal((await tools.layaview_clear_history!.execute({})).isError, true);
+  assert.equal((await tools.layaview_clear_history!.execute({ confirm: "yes" })).isError, true);
+  assert.equal(asked.length, before, "no request without the exact confirm");
+  assert.match((await tools.layaview_clear_history!.execute({ confirm: "clear-history" })).content[0]!.text, /backup/);
+  assert.deepEqual(JSON.parse(JSON.stringify(asked.at(-1))), { path: "/_/api/reset", init: { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ confirm: "clear-history" }) } });
+  assert.equal(reloaded, 1);
+  assert.ok(asked.every((call) => call.path.startsWith("/_/api/")), "only this viewer's own API");
+
+  const provided: unknown[] = [];
+  assert.equal(page.layaviewWebMCP.register({ provideContext: (context: unknown) => provided.push(context) }, fetchImpl, {}).length, 5);
+  assert.equal(provided.length, 1);
 });
