@@ -48,6 +48,27 @@ uv pip install --python .venv/bin/python -r adapter/requirements.txt
 
 See [adapter/README.md](adapter/README.md) for the adapter details.
 
+### Check your setup first: doctor and shots
+
+You do not have to start the model to find out whether your setup works. The doctor checks everything without loading, importing or calling it:
+
+```sh
+npm run doctor            # or ./scripts/doctor.sh, which also works when Node is too old
+npm run doctor -- --json  # machine-readable; exits 1 when a check fails
+```
+
+It checks Node, Python, the adapter packages against their pins, whether `LAYA_REVISION` is pinned (and prints the `export LAYA_REVISION=...` line for the revision already in your cache), whether the model is in the local Hugging Face cache, what holds ports 4777 and 4778, whether either port answers beyond loopback, Tailscale Funnel, and the data folder and database permissions. Each check says pass, warn or fail, what is wrong, and the exact fix.
+
+The shots fix what is safe to fix and never delete anything:
+
+```sh
+npm run shots                         # show what would change (changes nothing)
+npm run shots -- --apply              # make the data folder 0700 and the database and backups 0600
+npm run shots -- --apply --install    # also create ./.venv and install the pinned adapter packages
+```
+
+Both launchers run a guard before they start. It refuses a non-loopback bind (`--host 0.0.0.0` and friends), a Tailscale Funnel in front of the ports, and a data folder other users can read. `scripts/run-layaview.sh` also refuses adapter packages off their pins; set `LAYAVIEW_ALLOW_UNPINNED=1` to start anyway with a warning.
+
 The adapter loads the model `convaiinnovations/laya-typed-decisions` from Hugging Face. No model revision is pinned by default, so a fresh install can pick up a changed checkpoint: pin a vetted revision with `LAYA_REVISION=<commit-sha>` (or point `LAYA_MODEL` at a local model directory) before relying on the adapter's answers.
 
 To start both the local Laya adapter and the viewer together (using `.venv` or `LAYAVIEW_PYTHON`):
@@ -68,6 +89,16 @@ To run only the viewer against an already-running adapter:
 ```sh
 ./launch.sh --laya-endpoint http://127.0.0.1:4778/v1/systemone
 ```
+
+### Reset
+
+The viewer's Layout menu has **Reset view**, which puts this browser's layout, filters and moved questions back to their defaults, and **Clear recorded history**, which asks you to confirm, backs the whole database up to `backups/` in the data folder (mode `0600`), and then clears the recorded calls. Call ids keep counting up, so an old event id never names a new call. Programs can do the same with `POST /_/api/reset` and `{ "confirm": "clear-history" }`; requests from any other origin are refused.
+
+### For agents: MCP and WebMCP
+
+`npm run mcp` (or `node mcp/server.ts`) starts a dependency-free MCP server over stdio with four tools: `layaview_doctor`, `layaview_guard`, `layaview_shots_plan`, and `layaview_shots_apply`, which changes nothing unless called with `confirm: true`. Register it with your agent, for example `claude mcp add layaview -- node /path/to/layaview/mcp/server.ts`.
+
+**WebMCP (experimental):** in a browser that offers `navigator.modelContext`, the viewer page registers tools for an agent in that browser: list recent calls, search calls, read one call, reset the view, and clear history (only with `confirm: "clear-history"`, with the same backup and origin checks). They call the viewer's own API and nothing else. Browsers without WebMCP are unaffected. The WebMCP API is still a draft and may change.
 
 ## Send decisions through it
 
@@ -102,7 +133,7 @@ A prepared three-item history lives in `demo/history-fixture.json` (a transcript
 
 Layaview and the included adapter bind to `127.0.0.1` only by default. Layaview keeps Jeview's Host and Origin protections and strips caller authorization, cookies, origins, and its own control headers before forwarding a request.
 
-Calls are stored in `layaview.sqlite` under the selected data directory. The data directory is mode `0700` and the database is mode `0600`.
+Calls are stored in `layaview.sqlite` under the selected data directory. The data directory is mode `0700` and the database is mode `0600`. Clearing history keeps a backup in `backups/` beside it, `0700` and `0600` as well; delete old backups yourself when you no longer want them. Clearing is refused unless the request comes from the viewer's own origin or a program on this machine.
 
 There is no TypeSafe API-key requirement and no TypeSafe dollar-cost estimate. Layaview may display local input-token metadata if an adapter returns it, but it does not price local inference.
 
@@ -126,6 +157,7 @@ npm install
 npm run typecheck
 npm run check:pages
 npm test
+npm run test:python
 python3 -m py_compile adapter/laya_server.py
 git diff --check
 ```

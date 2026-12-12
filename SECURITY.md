@@ -49,6 +49,14 @@ against.
   forwarded to the adapter. The adapter's `/healthz` returns a truncated
   SHA-256 fingerprint of its instance token; the token itself never
   leaves the adapter.
+- **Clearing history.** `POST /_/api/reset` needs a JSON body with
+  `{ "confirm": "clear-history" }`, is refused for any Origin but the
+  viewer's own (another port on this machine included) and any
+  cross-site or same-site browser request, and backs the database up to
+  `backups/` (`0700`, files `0600`) before it clears anything.
+- **Launch guard.** The launchers refuse a non-loopback bind, a Tailscale
+  Funnel in front of the ports, and a data folder others can read.
+  `npm run doctor` checks every item below without loading the model.
 
 ## Safe deployment checklist
 
