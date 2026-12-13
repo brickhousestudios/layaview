@@ -13,12 +13,14 @@ Layaview is a local-first visualizer for Laya decision models, derived from Jevi
 - `src/doctor.ts`: doctor checks, the launch guard, and shots (safe fixes). Never loads, imports or calls the model.
 - `doctor.ts`, `shots.ts`: their CLIs (`npm run doctor`, `npm run shots`). `scripts/doctor.sh` runs the doctor even on an old Node.
 - `scripts/find-node.sh`: finds Node 24+ for the shell launchers.
-- `mcp/server.ts`: dependency-free stdio MCP server exposing doctor, guard and shots. Fix tools require `confirm: true`.
-- `ui/webmcp.js`: experimental WebMCP tools, registered only when `navigator.modelContext` exists; same-origin API only.
+- `mcp/server.ts`: dependency-free stdio MCP server exposing doctor, guard, shots and read_image. Fix tools require `confirm: true`.
+- `ui/webmcp.js`: experimental WebMCP tools, registered only when `navigator.modelContext` exists; same-origin API and the page only.
+- `ui/capture.js`: Save image, Crop and the text twin: the view description, region maths, and PNG text chunks. No DOM.
 - `ui/`: viewer, plain JavaScript with no build step.
 - `demo/`: sample clients that drive the running viewer.
 - `test/jeview.test.ts`: server contract tests against a stand-in Laya endpoint, plus the reset endpoint and WebMCP tools.
 - `test/doctor.test.ts`, `test/mcp.test.ts`: doctor checks, guard, shots, and the MCP server over stdio.
+- `test/capture.test.ts`: crop maths, the text twin's state coverage, PNG text chunks, and the viewer's text coverage.
 - `llms.txt`: generated agent-facing runtime contract.
 - `SKILL.md`: guide for agents that use a running Layaview (not for changing this repo).
 - `CLAUDE.md`: pointer to this file for Claude Code.

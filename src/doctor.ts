@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 export type Status = "pass" | "warn" | "fail";
 /** What a shot can repair by itself. Anything else carries a manual `fix`. */
 export type ShotId = "permissions" | "install";
-export type Check = { id: string; status: Status; title: string; detail: string; fix?: string; shot?: ShotId };
+export type Check = { id: string; status: Status; title: string; detail: string; fix?: string; shot?: ShotId; score?: number };
 export type Report = { ok: boolean; summary: Record<Status, number>; checks: Check[] };
 export type PythonInfo = { executable: string; version: number[]; packages: Record<string, string | null> };
 
@@ -304,6 +304,56 @@ async function checkPort(role: "viewer" | "adapter", port: number, env: DoctorOp
   return checks;
 }
 
+// ---------- text coverage ----------
+// "A model shouldn't need vision to see what Layaview shows." Text coverage is the share of the viewer's controls and
+// view elements that can be reached in words: every one needs an accessible name (aria-label, aria-labelledby, title,
+// a <label for>, or its own text). The same words are what a screen reader says and what an agent reads.
+//   text coverage = elements with a name / all controls and view elements
+// The map's state (run, zoom, layout, questions, answers) is covered by its text twin, the describe-view description,
+// whose own test fails when a field of the view state is missing from the words.
+export type Coverage = { total: number; covered: number; score: number; missing: string[] };
+const NAMED_ROLES = new Set(["button", "link", "menuitem", "menuitemradio", "menuitemcheckbox", "switch", "tab", "checkbox", "radio", "slider", "dialog", "application", "img", "region", "menu", "listbox", "option", "status", "tooltip"]);
+const OWN_TEXT = new Set(["button", "a", "summary", "option", "label"]);
+const textRoles = new Set(["button", "link", "menuitem", "menuitemradio", "menuitemcheckbox", "switch", "tab", "option", "checkbox", "radio"]);
+const attrsOf = (raw: string) => {
+  const attrs: Record<string, string> = {};
+  for (const m of raw.matchAll(/([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g)) attrs[m[1]!.toLowerCase()] = (m[2] ?? "").replace(/^["']|["']$/g, "");
+  return attrs;
+};
+const plainText = (html: string) => html.replace(/<svg\b[\s\S]*?<\/svg>/gi, "").replace(/<[^>]*>/g, "").replace(/&[a-z#0-9]+;/gi, "x").trim();
+/** Every control and view element in a page, and which of them have words. */
+export function textCoverage(html: string): Coverage {
+  const page = html.replace(/<!--[\s\S]*?-->/g, "");
+  const ids = new Set([...page.matchAll(/\sid\s*=\s*["']([^"']+)["']/g)].map((m) => m[1]!));
+  const labelled = new Set([...page.matchAll(/<label\b[^>]*\sfor\s*=\s*["']([^"']+)["']/gi)].map((m) => m[1]!));
+  let total = 0, covered = 0;
+  const missing: string[] = [];
+  for (const m of page.matchAll(/<([a-zA-Z][a-zA-Z0-9-]*)\b([^>]*)>/g)) {
+    const tag = m[1]!.toLowerCase(), a = attrsOf(m[2]!), role = a.role?.split(/\s+/)[0] ?? "";
+    if (a["aria-hidden"] === "true" || role === "presentation" || role === "none") continue;
+    const control = ["button", "select", "textarea", "canvas", "dialog"].includes(tag) || (tag === "a" && "href" in a) || (tag === "input" && a.type !== "hidden") || NAMED_ROLES.has(role) || a.tabindex === "0";
+    if (!control) continue;
+    total++;
+    let named = !!(a["aria-label"]?.trim() || a.title?.trim() || (a.id && labelled.has(a.id)) || (a["aria-labelledby"] && a["aria-labelledby"].split(/\s+/).every((id) => ids.has(id))));
+    if (!named && (OWN_TEXT.has(tag) || textRoles.has(role))) {
+      const end = page.toLowerCase().indexOf(`</${tag}>`, m.index! + m[0].length);
+      named = end > 0 && plainText(page.slice(m.index! + m[0].length, end)).length > 0;
+    }
+    if (role === "status" || role === "tooltip") named = true; // a live region's words are what it announces
+    if (named) covered++;
+    else missing.push(`<${tag}${a.id ? ` id="${a.id}"` : ""}${role ? ` role="${role}"` : ""}>`);
+  }
+  return { total, covered, score: total ? covered / total : 1, missing };
+}
+function checkTextCoverage(root: string): Check | null {
+  const file = join(root, "ui", "index.html");
+  if (!existsSync(file)) return null;
+  const c = textCoverage(readFileSync(file, "utf8")), percent = Math.floor(c.score * 1000) / 10;
+  return c.covered === c.total
+    ? { id: "text-coverage", status: "pass", title: `Text coverage ${percent}%`, detail: `All ${c.total} controls and view elements have words a screen reader or an agent can read; the map itself is described by layaview_describe_view.`, score: c.score }
+    : { id: "text-coverage", status: "warn", title: `Text coverage ${percent}%`, detail: `${c.total - c.covered} of ${c.total} controls have no words: ${c.missing.join(", ")}.`, fix: "Give each one an aria-label, aria-labelledby, a <label for>, or visible text.", score: c.score };
+}
+
 /** The whole diagnosis. Never loads, imports or calls the model. */
 export async function doctor(options: DoctorOptions = {}): Promise<Report> {
   const root = options.root ?? ROOT, env = options.env ?? process.env;
@@ -316,6 +366,8 @@ export async function doctor(options: DoctorOptions = {}): Promise<Report> {
   const allow = checkAllowHost(env.LAYAVIEW_ALLOW_HOST);
   if (allow) checks.push(allow);
   checks.push(...checkData(options.dir ?? defaultDir(env)));
+  const coverage = checkTextCoverage(root);
+  if (coverage) checks.push(coverage);
   return done(checks);
 }
 

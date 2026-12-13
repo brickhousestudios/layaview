@@ -37,7 +37,7 @@ npm run shots                # what can be fixed safely (changes nothing)
 npm run shots -- --apply     # fix permissions; add --install to set up ./.venv (ask the user first)
 ```
 
-The same is available as an MCP server: `node mcp/server.ts` with tools `layaview_doctor`, `layaview_guard`, `layaview_shots_plan`, `layaview_shots_apply` (needs `confirm: true`; only after the user agrees).
+The same is available as an MCP server: `node mcp/server.ts` with tools `layaview_doctor`, `layaview_guard`, `layaview_shots_plan`, `layaview_shots_apply` (needs `confirm: true`; only after the user agrees), and `layaview_read_image`, which reads what a PNG saved by Layaview shows from the description inside it.
 
 ## Ask a question
 
@@ -82,6 +82,6 @@ POST `{ source, request, label?, trigger? }` to `http://127.0.0.1:4777/_/api/ing
 
 Clearing recorded history is the user's call. With their agreement: `POST /_/api/reset` with content-type `application/json` and `{ "confirm": "clear-history" }`. Layaview backs the database up to `backups/` first and answers `{ cleared, backup }`. Call ids keep counting up.
 
-**WebMCP (experimental):** in a browser with `navigator.modelContext`, the viewer page itself registers `layaview_list_recent`, `layaview_search_calls`, `layaview_read_record`, `layaview_reset_view`, and `layaview_clear_history` (needs `confirm: "clear-history"`).
+**WebMCP (experimental):** in a browser with `navigator.modelContext`, the viewer page itself registers `layaview_list_recent`, `layaview_search_calls`, `layaview_read_record`, `layaview_describe_view` (what the map shows, in words and JSON; give a `region` for part of it), `layaview_screenshot` (a PNG plus the same description, so you never need vision; `save: true` also downloads it), `layaview_reset_view`, and `layaview_clear_history` (needs `confirm: "clear-history"`).
 
 Preserve wrong or surprising answers as recorded. Do not tune the viewer or rewrite records to hide model mistakes.

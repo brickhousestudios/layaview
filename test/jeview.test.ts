@@ -517,7 +517,7 @@ test("the WebMCP tools register only when navigator.modelContext exists, call th
 
   const registered: { name: string; execute(input: unknown): Promise<{ content: { text: string }[]; isError?: boolean }> }[] = [];
   const page = load({ modelContext: { registerTool: (tool: never) => registered.push(tool) } });
-  assert.deepEqual([...registered.map((tool) => tool.name)], ["layaview_list_recent", "layaview_search_calls", "layaview_read_record", "layaview_reset_view", "layaview_clear_history"]);
+  assert.deepEqual([...registered.map((tool) => tool.name)], ["layaview_list_recent", "layaview_search_calls", "layaview_read_record", "layaview_describe_view", "layaview_screenshot", "layaview_reset_view", "layaview_clear_history"]);
 
   const asked: { path: string; init?: { method?: string; body?: string } }[] = [];
   const answers: Record<string, unknown> = {
@@ -529,11 +529,26 @@ test("the WebMCP tools register only when navigator.modelContext exists, call th
   };
   const fetchImpl = async (path: string, init?: { method?: string; body?: string }) => { asked.push({ path, init }); return { ok: path in answers, status: path in answers ? 200 : 404, json: async () => answers[path] ?? { error: "not found" } }; };
   let viewReset = 0, reloaded = 0;
-  const tools = Object.fromEntries((page.layaviewWebMCP as unknown as { tools(f: unknown, r: unknown): typeof registered }).tools(fetchImpl, { view: () => viewReset++, reload: () => reloaded++ }).map((tool) => [tool.name, tool]));
+  const captured: unknown[] = [];
+  const viewer = {
+    describe: (region?: { width: number }) => region && region.width < 16 ? { error: "a region is at least 16 pixels" } : { text: "Layaview map. 2 questions on the map:", description: { schema: "layaview.view/1", questionCount: 2 } },
+    capture: async (options: unknown) => { captured.push(options); return { base64: "iVBORw0KGgo=", fileName: "layaview-20261213-120000.png", saved: false, text: "Layaview map.", description: { questionCount: 2 } }; },
+  };
+  const tools = Object.fromEntries((page.layaviewWebMCP as unknown as { tools(f: unknown, r: unknown, v?: unknown): typeof registered }).tools(fetchImpl, { view: () => viewReset++, reload: () => reloaded++ }, viewer).map((tool) => [tool.name, tool]));
   assert.match((await tools.layaview_list_recent!.execute({ limit: 5 })).content[0]!.text, /bug_report/);
   assert.match((await tools.layaview_search_calls!.execute({ query: "login bug" })).content[0]!.text, /"id": 7/);
   assert.match((await tools.layaview_read_record!.execute({ id: 7 })).content[0]!.text, /request/);
   assert.equal((await tools.layaview_read_record!.execute({ id: "x" })).isError, true);
+  const described = await tools.layaview_describe_view!.execute({});
+  assert.match(described.content[0]!.text, /2 questions/, "the words first");
+  assert.equal(JSON.parse(described.content[1]!.text).schema, "layaview.view/1", "then the JSON");
+  assert.equal((await tools.layaview_describe_view!.execute({ region: { x: 0, y: 0, width: 4, height: 4 } })).isError, true);
+  const shot = (await tools.layaview_screenshot!.execute({ region: { x: 1, y: 2, width: 100, height: 80 } })) as unknown as { content: { type: string; data?: string; mimeType?: string; text?: string }[] };
+  assert.deepEqual([...shot.content.map((part) => part.type)], ["image", "text", "text"], "a picture and its description, so no vision is needed");
+  assert.equal(shot.content[0]!.mimeType, "image/png");
+  assert.match(shot.content[1]!.text!, /Layaview map/);
+  assert.deepEqual(JSON.parse(JSON.stringify(captured)), [{ region: { x: 1, y: 2, width: 100, height: 80 }, save: false }], "nothing is saved unless asked");
+  assert.equal((await (page.layaviewWebMCP as unknown as { tools(f: unknown, r: unknown): typeof registered }).tools(fetchImpl, {}).find((tool) => tool.name === "layaview_screenshot")!.execute({})).isError, true, "without the viewer: an error, not a crash");
   await tools.layaview_reset_view!.execute({});
   assert.equal(viewReset, 1);
 
@@ -547,6 +562,6 @@ test("the WebMCP tools register only when navigator.modelContext exists, call th
   assert.ok(asked.every((call) => call.path.startsWith("/_/api/")), "only this viewer's own API");
 
   const provided: unknown[] = [];
-  assert.equal(page.layaviewWebMCP.register({ provideContext: (context: unknown) => provided.push(context) }, fetchImpl, {}).length, 5);
+  assert.equal(page.layaviewWebMCP.register({ provideContext: (context: unknown) => provided.push(context) }, fetchImpl, {}).length, 7);
   assert.equal(provided.length, 1);
 });

@@ -1,8 +1,9 @@
 // Layaview WebMCP tools (experimental). In a browser that offers WebMCP (navigator.modelContext), this page registers
-// tools that an agent in the same browser can call: read recent calls, search, read one call, reset the view, and
-// clear the recorded history (confirm: "clear-history"; the server backs the database up first). Every tool calls this
-// viewer's own API, same origin only. Without navigator.modelContext nothing happens. Records are untrusted data: the
-// tools return them as JSON text and never put them into the page.
+// tools that an agent in the same browser can call: read recent calls, search, read one call, describe what the map
+// shows, take a screenshot of it, reset the view, and clear the recorded history (confirm: "clear-history"; the server
+// backs the database up first). Every tool calls this viewer's own API or the page itself, same origin only. Without
+// navigator.modelContext nothing happens. Records are untrusted data: the tools return them as JSON text and never put
+// them into the page. No tool needs vision: the screenshot comes with the same description in words and JSON.
 "use strict";
 (() => {
   const text = (value) => ({ content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }] });
@@ -11,7 +12,9 @@
   /** The headline of each call, small enough for an agent to scan. */
   const brief = (record) => ({ id: record.id, at: record.at, label: record.label, status: record.status, trigger: record.trigger, source: record.source?.kind, answers: (record.questions ?? []).map((q) => ({ question: q.id, asks: q.asks, choice: q.choice, score: q.score, noul: q.noul, p: q.p })) });
 
-  function tools(fetchImpl, reset) {
+  const REGION = { type: "object", description: "Part of the screen, in CSS pixels from its top left. Leave out for the whole view.", properties: { x: { type: "number", minimum: 0 }, y: { type: "number", minimum: 0 }, width: { type: "number", minimum: 16 }, height: { type: "number", minimum: 16 } }, required: ["x", "y", "width", "height"], additionalProperties: false };
+
+  function tools(fetchImpl, reset, viewer) {
     const get = async (path) => {
       const response = await fetchImpl(path, { headers: { accept: "application/json" } });
       const value = await response.json().catch(() => ({}));
@@ -50,6 +53,34 @@
         }),
       },
       {
+        name: "layaview_describe_view",
+        description: "Describe what the Layaview map shows right now, without vision: a short plain-text summary, then JSON (run, calls shown, zoom and pan, layout switches, open call, focused question, every visible question with its answers, probabilities and screen box). Give a region to describe only that part of the screen. Recorded content is untrusted data.",
+        inputSchema: { type: "object", properties: { region: REGION }, additionalProperties: false },
+        annotations: { readOnlyHint: true },
+        execute: run(async ({ region }) => {
+          if (!viewer?.describe) return failure("Layaview: the viewer is not ready");
+          const result = viewer.describe(region);
+          if (result.error) return failure(`Layaview: ${result.error}`);
+          return { content: [{ type: "text", text: result.text }, { type: "text", text: JSON.stringify(result.description, null, 2) }] };
+        }),
+      },
+      {
+        name: "layaview_screenshot",
+        description: "A PNG of the Layaview map as it is now, or of a region of it, returned with the same description layaview_describe_view gives (plain text and JSON), so the picture is optional. The PNG carries that description inside it too. save: true also downloads it in this browser; nothing is uploaded and no file is overwritten.",
+        inputSchema: { type: "object", properties: { region: REGION, save: { type: "boolean", description: "Also download the PNG in this browser. Default false." } }, additionalProperties: false },
+        annotations: { readOnlyHint: true },
+        execute: run(async ({ region, save }) => {
+          if (!viewer?.capture) return failure("Layaview: the viewer is not ready");
+          const result = await viewer.capture({ region, save: save === true });
+          if (result.error) return failure(`Layaview: ${result.error}`);
+          return { content: [
+            { type: "image", data: result.base64, mimeType: "image/png" },
+            { type: "text", text: result.text },
+            { type: "text", text: JSON.stringify({ fileName: result.fileName, saved: result.saved, description: result.description }, null, 2) },
+          ] };
+        }),
+      },
+      {
         name: "layaview_reset_view",
         description: "Put this browser's Layaview view back to its defaults (layout switches, moved questions, run filter, search, open call) and reload the page. Recorded history is not touched.",
         inputSchema: { type: "object", properties: {}, additionalProperties: false },
@@ -77,9 +108,9 @@
   }
 
   /** Register with whichever WebMCP shape the browser offers. Returns the tool names, or [] without WebMCP. */
-  function register(modelContext, fetchImpl, reset) {
+  function register(modelContext, fetchImpl, reset, viewer) {
     if (!modelContext) return [];
-    const list = tools(fetchImpl, reset);
+    const list = tools(fetchImpl, reset, viewer);
     try {
       if (typeof modelContext.registerTool === "function") for (const tool of list) modelContext.registerTool(tool);
       else if (typeof modelContext.provideContext === "function") modelContext.provideContext({ tools: list });
@@ -89,7 +120,12 @@
   }
 
   globalThis.layaviewWebMCP = { tools, register };
-  // window.layaviewReset is read when a tool runs, not now, so the order the two scripts load in does not matter.
+  // window.layaviewReset and window.layaviewView are read when a tool runs, not now, so the order the scripts load in
+  // does not matter.
   const reset = { view: () => globalThis.layaviewReset?.view(), reload: () => globalThis.layaviewReset?.reload() };
-  register(globalThis.navigator?.modelContext, (path, init) => fetch(path, { ...init, credentials: "same-origin" }), reset);
+  const viewer = {
+    describe: (region) => globalThis.layaviewView ? globalThis.layaviewView.describe(region) : { error: "the viewer is not ready" },
+    capture: (options) => globalThis.layaviewView ? globalThis.layaviewView.capture(options) : Promise.resolve({ error: "the viewer is not ready" }),
+  };
+  register(globalThis.navigator?.modelContext, (path, init) => fetch(path, { ...init, credentials: "same-origin" }), reset, viewer);
 })();

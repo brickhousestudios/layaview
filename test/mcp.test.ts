@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
 
 type Reply = { jsonrpc: string; id: number | null; result?: Record<string, unknown> & { content?: { text: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean; tools?: { name: string; inputSchema: { required?: string[] } }[] }; error?: { code: number; message: string } };
 
@@ -35,7 +36,7 @@ test("mcp: initializes, lists the tools, and only the apply tool requires confir
   const old = await call("initialize", { protocolVersion: "1999-01-01" });
   assert.equal(old.result?.protocolVersion, "2025-06-18", "an unknown version gets the newest supported one");
   const tools = (await call("tools/list")).result?.tools ?? [];
-  assert.deepEqual(tools.map((tool) => tool.name), ["layaview_doctor", "layaview_guard", "layaview_shots_plan", "layaview_shots_apply"]);
+  assert.deepEqual(tools.map((tool) => tool.name), ["layaview_doctor", "layaview_guard", "layaview_shots_plan", "layaview_shots_apply", "layaview_read_image"]);
   assert.deepEqual(tools.find((tool) => tool.name === "layaview_shots_apply")?.inputSchema.required, ["confirm"]);
   assert.deepEqual((await call("ping")).result, {});
 });
@@ -75,4 +76,27 @@ test("mcp: guard blocks a wide bind; errors are JSON-RPC errors", async (t) => {
   assert.equal((await call("tools/call", { name: "layaview_nope", arguments: {} })).error?.code, -32602);
   assert.equal((await call("resources/list")).error?.code, -32601);
   assert.equal((await raw("{not json")).error?.code, -32700);
+});
+
+test("mcp: read_image reads the description Layaview saved inside a PNG, and refuses anything else", async (t) => {
+  const { home, call } = server(t);
+  const sandbox: Record<string, unknown> = { TextEncoder, TextDecoder };
+  sandbox.globalThis = sandbox;
+  runInNewContext(readFileSync(new URL("../ui/capture.js", import.meta.url), "utf8"), sandbox);
+  const capture = sandbox.layaviewCapture as { withText(png: Uint8Array, entries: Record<string, string>): Uint8Array };
+  const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+  const view = { schema: "layaview.view/1", questionCount: 1, questions: [{ asks: "Is this a bug?" }] };
+  writeFileSync(join(home, "shot.png"), capture.withText(new Uint8Array(pixel), { Description: "Layaview map. 1 question on the map: Is this a bug?", "layaview:view": JSON.stringify(view) }));
+  const read = (await call("tools/call", { name: "layaview_read_image", arguments: { path: join(home, "shot.png") } })).result!;
+  assert.equal(read.isError, undefined);
+  assert.match(read.content![0]!.text, /Is this a bug\?/);
+  assert.deepEqual((read.structuredContent as { view: unknown }).view, view);
+
+  writeFileSync(join(home, "plain.png"), pixel);
+  assert.match((await call("tools/call", { name: "layaview_read_image", arguments: { path: join(home, "plain.png") } })).result!.content![0]!.text, /no Layaview description/);
+  writeFileSync(join(home, "notes.txt"), "hello");
+  assert.equal((await call("tools/call", { name: "layaview_read_image", arguments: { path: join(home, "notes.txt") } })).result!.isError, true);
+  writeFileSync(join(home, "fake.png"), "hello");
+  assert.match((await call("tools/call", { name: "layaview_read_image", arguments: { path: join(home, "fake.png") } })).result!.content![0]!.text, /Not a PNG/);
+  assert.equal((await call("tools/call", { name: "layaview_read_image", arguments: {} })).result!.isError, true);
 });
