@@ -81,10 +81,21 @@ model cache, ports 4777/4778, loopback-only exposure, Tailscale Funnel and data 
 --json gives machine-readable output; it exits 1 when a check fails. npm run shots shows the fixes; --apply makes the safe
 ones; --apply --install also creates ./.venv with the pinned adapter packages. The launchers run a guard first. An MCP
 server (node mcp/server.ts) offers the same as tools: layaview_doctor, layaview_guard, layaview_shots_plan and
-layaview_shots_apply (needs confirm: true).
+layaview_shots_apply (needs confirm: true), plus layaview_read_image, which reads the description inside a saved image.
+The doctor also reports text coverage: the share of the viewer's controls with words a screen reader or agent can read.
+
+## Save image, Crop and the text twin
+
+The viewer's Save image button downloads the map as a PNG; Crop saves a part of it (drag a box, or use the arrow keys;
+Enter saves, Escape cancels). Every PNG carries a plain-text description of what it shows (iTXt "Description") and the
+same as JSON (iTXt "layaview:view", schema layaview.view/1): run, calls shown, zoom and pan, layout switches, open call,
+focused question, and each visible question with its answers, probabilities and screen box. No vision is needed to know
+what an image shows. Nothing is uploaded, and the browser never overwrites a file.
 
 ## WebMCP tools (experimental)
 
 In a browser with WebMCP (navigator.modelContext), the viewer page registers tools for an agent in that browser:
-layaview_list_recent, layaview_search_calls, layaview_read_record, layaview_reset_view and layaview_clear_history (needs
-confirm: "clear-history"). They call this viewer's own API only.
+layaview_list_recent, layaview_search_calls, layaview_read_record, layaview_describe_view (the text twin of the map, for
+the whole view or a region), layaview_screenshot (a PNG plus the same description; save: true also downloads it),
+layaview_reset_view and layaview_clear_history (needs confirm: "clear-history"). They call this viewer's own API or the
+page itself only.

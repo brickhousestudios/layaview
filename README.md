@@ -94,11 +94,21 @@ To run only the viewer against an already-running adapter:
 
 The viewer's Layout menu has **Reset view**, which puts this browser's layout, filters and moved questions back to their defaults, and **Clear recorded history**, which asks you to confirm, backs the whole database up to `backups/` in the data folder (mode `0600`), and then clears the recorded calls. Call ids keep counting up, so an old event id never names a new call. Programs can do the same with `POST /_/api/reset` and `{ "confirm": "clear-history" }`; requests from any other origin are refused.
 
+### Save image and Crop
+
+**Save image** (the camera button) downloads the map as it is now as a PNG. **Crop** freezes the map and lets you draw a box over it, then saves just that part. From the keyboard: arrow keys move the box, Shift with the arrows resizes it, Alt makes each step one pixel, Enter saves, Escape cancels. Files are named `layaview-YYYYMMDD-HHMMSS.png` (`layaview-crop-…` for a crop); they are downloads, never uploads, and your browser never overwrites an existing file.
+
+Every image carries its own text twin: a plain-text description of what it shows and the same as JSON (`layaview.view/1`: run, zoom, layout, every visible question with its answers and probabilities), stored inside the PNG. A model, a script or a screen reader can read what the picture shows without vision; `layaview_read_image` in the MCP server reads it back.
+
+### Accessibility
+
+Everything works from the keyboard: Tab reaches every control with a visible focus ring, the map pans with the arrow keys and zooms with + and − (0 fits it again), the run menu takes the arrow keys, and Escape closes what is open and returns focus to where you were. Screen readers hear what the map shows (the same description as the text twin), plus what Save image, Crop, copying and clearing did. The viewer follows your reduced-motion and higher-contrast settings. `npm run doctor` reports text coverage: the share of controls and view elements with words a screen reader or agent can read. It is 100%, and a test keeps it there.
+
 ### For agents: MCP and WebMCP
 
-`npm run mcp` (or `node mcp/server.ts`) starts a dependency-free MCP server over stdio with four tools: `layaview_doctor`, `layaview_guard`, `layaview_shots_plan`, and `layaview_shots_apply`, which changes nothing unless called with `confirm: true`. Register it with your agent, for example `claude mcp add layaview -- node /path/to/layaview/mcp/server.ts`.
+`npm run mcp` (or `node mcp/server.ts`) starts a dependency-free MCP server over stdio with five tools: `layaview_doctor`, `layaview_guard`, `layaview_shots_plan`, `layaview_shots_apply`, which changes nothing unless called with `confirm: true`, and `layaview_read_image`, which reads the description inside an image Layaview saved. Register it with your agent, for example `claude mcp add layaview -- node /path/to/layaview/mcp/server.ts`.
 
-**WebMCP (experimental):** in a browser that offers `navigator.modelContext`, the viewer page registers tools for an agent in that browser: list recent calls, search calls, read one call, reset the view, and clear history (only with `confirm: "clear-history"`, with the same backup and origin checks). They call the viewer's own API and nothing else. Browsers without WebMCP are unaffected. The WebMCP API is still a draft and may change.
+**WebMCP (experimental):** in a browser that offers `navigator.modelContext`, the viewer page registers tools for an agent in that browser: list recent calls, search calls, read one call, describe the view (what the map shows, as words and JSON, whole or a region), take a screenshot (the PNG with the same description, so an agent never needs vision), reset the view, and clear history (only with `confirm: "clear-history"`, with the same backup and origin checks). They call the viewer's own API and the page, nothing else. Browsers without WebMCP are unaffected. The WebMCP API is still a draft and may change.
 
 ## Send decisions through it
 

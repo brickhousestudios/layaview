@@ -100,7 +100,7 @@ code { font-family: var(--mono); font-size: .86em; background: var(--wash); bord
 .recent .when { font-size: 11.5px; white-space: nowrap; }
 .qlist { list-style: none; margin: 0; padding: 0; }
 .qlist li { border-top: 1px solid var(--hairline); }
-.qlist li.idle { opacity: .5; }
+.qlist li.idle .qtext { color: var(--dull); } /* idle, and still readable: a colour, not a fade */
 .qlist button { width: 100%; border: 0; background: none; text-align: left; padding: 11px 2px; display: grid; gap: 3px; }
 .qlist button:hover .qtext { text-decoration: underline; text-decoration-color: var(--hairline-strong); }
 .qtext { font-size: 13.5px; line-height: 1.35; }
@@ -260,6 +260,25 @@ pre.raw { font: 11.5px/1.5 var(--mono); background: var(--wash); border-radius: 
   #drawer-body { padding: 4px 18px 40px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .pulse.on, .recent li { animation: none; }
-  .drawer { transition: none; }
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+@media (prefers-contrast: more) {
+  :root { --muted: var(--ink); --dull: var(--ink); --hairline: var(--hairline-strong); --hairline-strong: color-mix(in srgb, var(--ink) 70%, transparent); }
+}
+
+/* Keyboard focus: one ring in the ink colour, readable on paper in both modes. */
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.search input:focus-visible, .key-form input:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+#map:focus-visible { outline-offset: -4px; }
+.hint:focus-visible { border-radius: 3px; }
+.d-title:focus { outline: none; } /* moved to by the page when the drawer opens, not tabbed to */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* Crop: the map frozen as it was, a box to keep, everything outside it dimmed. */
+.crop { position: fixed; inset: 0; z-index: 8; cursor: crosshair; touch-action: none; }
+.crop-shot { position: absolute; inset: 0; width: 100%; height: 100%; }
+.crop-box { position: absolute; border: 2px solid var(--accent); box-shadow: 0 0 0 100vmax rgb(0 0 0 / 45%); cursor: move; }
+.crop-box:focus-visible { outline: 2px dashed var(--ink); outline-offset: 3px; }
+.crop-handle { position: absolute; right: -8px; bottom: -8px; width: 16px; height: 16px; border-radius: 50%; background: var(--accent); border: 2px solid var(--paper); cursor: nwse-resize; }
+.crop-bar { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); width: min(520px, calc(100vw - 32px)); background: var(--panel); border: 1px solid var(--hairline); border-radius: 14px; box-shadow: var(--shadow); padding: 14px 16px; cursor: default; }
+.crop-bar .note { margin: 0 0 10px; font-size: 12.5px; color: var(--muted); line-height: 1.4; }

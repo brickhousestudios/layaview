@@ -1,11 +1,15 @@
-// Layaview MCP server: doctor, guard and shots as tools, so an agent can diagnose and repair a setup. Dependency-free:
+// Layaview MCP server: doctor, guard and shots as tools, so an agent can diagnose and repair a setup, and read_image,
+// which reads the description Layaview saves inside every PNG, so no vision is needed to know what one shows. Dependency-free:
 // newline-delimited JSON-RPC 2.0 over stdio. Nothing here loads, imports or calls the model.
 //   node mcp/server.ts
 // Register it with an agent, for example: claude mcp add layaview -- node /path/to/layaview/mcp/server.ts
 // stdout carries protocol messages only; anything for a person goes to stderr.
+import { readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import { doctor, formatReport, guard, planShots, shots, type Check, type DoctorOptions } from "../src/doctor.ts";
 
 const SUPPORTED = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -40,7 +44,39 @@ export const TOOLS = [
     inputSchema: { type: "object", properties: { ...location, confirm: { type: "boolean", const: true, description: "Must be true: the user agreed to these changes." }, install: { type: "boolean", description: "Also create ./.venv and install the pinned adapter dependencies." } }, required: ["confirm"], additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   },
+  {
+    name: "layaview_read_image",
+    title: "Read a saved Layaview image",
+    description: "Read what a PNG saved by Layaview's Save image or Crop shows, without vision: the plain-text description and the JSON view (run, zoom, layout, every question and answer in the picture) stored inside the file. Reads the one file and changes nothing.",
+    inputSchema: { type: "object", properties: { path: { type: "string", description: "The .png file, e.g. ~/Downloads/layaview-20261213-142200.png." } }, required: ["path"], additionalProperties: false },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
 ];
+
+const MAX_IMAGE = 64 * 1024 * 1024;
+/** The same reader the page writes with (ui/capture.js), loaded into its own context with nothing but text coding. */
+function captureTools() {
+  const sandbox: Record<string, unknown> = { TextEncoder, TextDecoder };
+  sandbox.globalThis = sandbox;
+  runInNewContext(readFileSync(new URL("../ui/capture.js", import.meta.url), "utf8"), sandbox);
+  return sandbox.layaviewCapture as { readText(png: Uint8Array): Record<string, string> };
+}
+function readImage(path: unknown) {
+  if (typeof path !== "string" || !path.trim()) return result("Give path: the .png file to read.", { read: false }, true);
+  const file = resolve(path.startsWith("~/") ? `${homedir()}/${path.slice(2)}` : path);
+  if (!/\.png$/i.test(file)) return result(`Not a .png file: ${file}`, { read: false }, true);
+  let size: number;
+  try { const stat = statSync(file); if (!stat.isFile()) throw Error("not a file"); size = stat.size; } catch { return result(`No such file: ${file}`, { read: false }, true); }
+  if (size > MAX_IMAGE) return result(`Too large to be a Layaview image: ${file}`, { read: false }, true);
+  const bytes = new Uint8Array(readFileSync(file));
+  if (![137, 80, 78, 71, 13, 10, 26, 10].every((b, i) => bytes[i] === b)) return result(`Not a PNG: ${file}`, { read: false }, true);
+  let found: Record<string, string>;
+  try { found = captureTools().readText(bytes); } catch (error) { return result(`Could not read ${file}: ${(error as Error).message}`, { read: false }, true); }
+  if (!found.Description && !found["layaview:view"]) return result(`${file} has no Layaview description: it was not saved by Layaview's Save image or Crop.`, { read: false, file }, true);
+  let view: unknown = null;
+  try { view = found["layaview:view"] ? JSON.parse(found["layaview:view"]) : null; } catch { view = null; }
+  return result(found.Description ?? "(no plain-text description)", { read: true, file, description: found.Description ?? null, view });
+}
 
 type Args = Record<string, unknown>;
 const where = (args: Args): DoctorOptions => ({
@@ -68,6 +104,7 @@ export async function callTool(name: string, args: Args) {
       const text = [...outcome.actions.map((action) => `${action.status.toUpperCase()}  ${action.title}${action.command && action.status !== "applied" ? `\n  ${action.command}` : ""}${action.detail && action.status === "failed" ? `\n  ${action.detail}` : ""}`), `After: ${outcome.after.summary.fail} fail, ${outcome.after.summary.warn} warn, ${outcome.after.summary.pass} pass`].join("\n");
       return result(text, { applied: true, ...outcome });
     }
+    case "layaview_read_image": return readImage(args.path);
     default: return null;
   }
 }

@@ -457,7 +457,8 @@
   }
 
   // ---------- motion: calls fly in, answers fly out ----------
-  const particles = [], pulses = [], motion = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)"), motion = () => !reducedMotion.matches; // read each time: the setting can change while the page is open
+  const particles = [], pulses = [];
   let flash = 0;
   const lerp = (a, b, t) => a + (b - a) * t, ease = (t) => 1 - Math.pow(1 - t, 3);
   function bend(ax, ay, bx, by, amount) { const mx = (ax + bx) / 2, my = (ay + by) / 2, dx = bx - ax, dy = by - ay; return [mx - dy * amount, my + dx * amount]; }
@@ -496,7 +497,7 @@
     });
   }
   function arrive(records) {
-    const animate = motion && !document.hidden;
+    const animate = motion() && !document.hidden;
     records.forEach((record, i) => {
       if (!visible(record)) return;
       if (animate && i >= records.length - 40) fly(record, (i - Math.max(0, records.length - 40)) * 90);
@@ -713,7 +714,8 @@
       }
     }
     ctx.globalAlpha = 1;
-    // landings
+    // landings (none with reduced motion)
+    if (!motion()) pulses.length = 0;
     for (let i = pulses.length - 1; i >= 0; i--) {
       const p = pulses[i], t = Math.max(0, (now - p.start) / 900), [px, py] = p.at(); // a landing is stamped during the frame, and `now` is the frame's start: never a negative age, which would be a negative radius
       if (t >= 1) { pulses.splice(i, 1); continue; }
@@ -722,7 +724,7 @@
     }
     ctx.globalAlpha = 1;
     // Laya, above the calls flying in and out of it
-    const since = Math.max(0, now - flash), breathe = (Math.sin(now / 900) + 1) / 2;
+    const still = !motion(), since = still ? Infinity : Math.max(0, now - flash), breathe = still ? 0.5 : (Math.sin(now / 900) + 1) / 2; // reduced motion: Laya holds still
     const halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, 34 + breathe * 6);
     halo.addColorStop(0, colors.glow); halo.addColorStop(1, "transparent");
     ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(cx, cy, 40 + breathe * 6, 0, TAU); ctx.fill();
@@ -798,6 +800,17 @@
     world.arranged = null;
   }
   canvas.addEventListener("dblclick", () => { view.user = false; showToggles(); }); // back to fitting the whole map
+  // the map from the keyboard: arrows pan, plus and minus zoom, 0 fits the whole map again (as a double click does)
+  canvas.addEventListener("keydown", (event) => {
+    const step = 60, pan = { ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] }[event.key];
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (pan) { view.user = true; showToggles(); view.x += pan[0]; view.y += pan[1]; }
+    else if (event.key === "+" || event.key === "=") zoomBy(1.25);
+    else if (event.key === "-" || event.key === "_") zoomBy(0.8);
+    else if (event.key === "0") { view.user = false; showToggles(); announce("Fitting the whole map."); }
+    else return;
+    event.preventDefault();
+  });
   // zoom in and out about the middle of the map; back to Laya, in the middle
   const middle = () => [(world.area.l + world.area.r) / 2, (world.area.t + world.area.b) / 2];
   function zoomBy(factor) {
@@ -865,9 +878,21 @@
       h("span", { class: "run-check" }, data.run === label ? "✓" : ""), h("span", { class: "run-label" }, runName(label)), h("span", { class: "run-count" }, count.toLocaleString()));
     $("#run-menu").replaceChildren(item(null, data.records.length), ...[...counts].map(([label, count]) => item(label, count)));
   }
-  function pickRun(label) { data.run = label; openRuns(false); rebuild(); closeDrawer(); renderCorner(true); }
+  function pickRun(label) { const fromMenu = $("#run-menu").contains(document.activeElement); data.run = label; openRuns(false); rebuild(); closeDrawer(); renderCorner(true); if (fromMenu) $("#run-button").focus(); announce(`Showing ${runName(label)}.`); }
   function openRuns(open) { $("#run-menu").hidden = !open; $("#run-button").setAttribute("aria-expanded", String(open)); if (open) fillRuns(); }
-  $("#run-button").addEventListener("click", () => openRuns($("#run-menu").hidden));
+  $("#run-button").addEventListener("click", (event) => {
+    const opening = $("#run-menu").hidden;
+    openRuns(opening);
+    if (opening && event.detail === 0) ($("#run-menu").querySelector('[aria-selected="true"]') ?? $("#run-menu").querySelector("button"))?.focus(); // opened from the keyboard: into the list
+  });
+  // in the list: up and down, Home and End; Escape closes it and goes back to the button
+  $("#run-menu").addEventListener("keydown", (event) => {
+    const items = [...$("#run-menu").querySelectorAll("button")], at = items.indexOf(document.activeElement);
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[event.key];
+    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); openRuns(false); $("#run-button").focus(); return; }
+    if (to === undefined || !items.length) return;
+    event.preventDefault(); items[(to + items.length) % items.length].focus();
+  });
   addEventListener("pointerdown", (event) => { if (!$("#runs").contains(event.target)) openRuns(false); });
   addEventListener("keydown", (event) => { if (event.key === "Escape") openRuns(false); });
 
@@ -972,7 +997,15 @@
   // ---------- the drawer: one call, or the calls behind one answer ----------
   const drawer = $("#drawer"), body = $("#drawer-body");
   // h() flattens lists and drops empty parts, which replaceChildren would print as text
-  function openDrawer(...content) { body.replaceChildren(h("div", {}, content)); drawer.classList.add("open"); drawer.inert = false; drawer.setAttribute("aria-hidden", "false"); drawer.scrollTop = 0; layout(); }
+  // Focus: a call or list opened from a button moves the keyboard into the drawer, to its title, and closing it goes
+  // back to that button. Typing in search keeps the focus in the search box.
+  let drawerReturn = null;
+  function openDrawer(...content) {
+    const wasOpen = drawer.classList.contains("open"), active = document.activeElement, inside = drawer.contains(active), searching = active?.id === "query";
+    body.replaceChildren(h("div", {}, content)); drawer.classList.add("open"); drawer.inert = false; drawer.setAttribute("aria-hidden", "false"); drawer.scrollTop = 0; layout();
+    if (!wasOpen && !searching) drawerReturn = active;
+    if (inside || (!wasOpen && !searching)) body.querySelector(".d-title")?.focus({ preventScroll: true });
+  }
   // where you have been in the drawer, newest last, for Back; it starts afresh each time the drawer opens
   const trail = [];
   let here = null;
@@ -981,10 +1014,22 @@
     here = view; $("#back").hidden = !trail.length;
   }
   $("#back").addEventListener("click", () => { const view = trail.pop(); if (view) view.call ? openCall(view.call, true) : openList(...view.list, true); });
-  function closeDrawer() { trail.length = 0; here = null; $("#back").hidden = true; drawer.classList.remove("open"); drawer.inert = true; drawer.setAttribute("aria-hidden", "true"); data.selected = null; markSelected(); layout(); }
+  function closeDrawer() {
+    const inside = drawer.contains(document.activeElement);
+    trail.length = 0; here = null; $("#back").hidden = true; drawer.classList.remove("open"); drawer.inert = true; drawer.setAttribute("aria-hidden", "true"); data.selected = null; markSelected(); layout();
+    if (inside) (drawerReturn?.isConnected && drawerReturn !== document.body ? drawerReturn : canvas).focus({ preventScroll: true });
+    drawerReturn = null;
+  }
   function markSelected() { for (const li of corner.querySelectorAll(".recent li")) li.classList.toggle("here", Number(li.dataset.id) === data.selected?.id); }
   $("#close").addEventListener("click", closeDrawer);
-  addEventListener("keydown", (event) => { if (event.key === "Escape") { closeDrawer(); $("#search").hidden = true; closePopovers(); } if (event.key === "/" && document.activeElement?.tagName !== "INPUT") { event.preventDefault(); openSearch(); } });
+  addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      const from = POPOVERS.find(([, p]) => !$(p).hidden && $(p).contains(document.activeElement)), inSearch = document.activeElement?.id === "query";
+      closeDrawer(); $("#search").hidden = true; closePopovers();
+      if (from) $(from[0]).focus(); else if (inSearch) $("#find").focus(); // back to the button that opened it
+    }
+    if (event.key === "/" && document.activeElement?.tagName !== "INPUT") { event.preventDefault(); openSearch(); }
+  });
 
   /** When a call was made: the time today, or the day and time before that. */
   function clock(at) {
@@ -1001,7 +1046,7 @@
     visit({ list: [title, subtitle, ids] }, back);
     data.selected = null; markSelected();
     const records = ids.map((id) => data.byId.get(id)).filter(Boolean);
-    openDrawer(h("p", { class: "eyebrow" }, "Calls"), h("h2", { class: "d-title" }, title), h("p", { class: "d-meta" }, subtitle),
+    openDrawer(h("p", { class: "eyebrow" }, "Calls"), h("h2", { class: "d-title", tabindex: "-1" }, title), h("p", { class: "d-meta" }, subtitle),
       records.length ? h("ol", { class: "list" }, records.slice(0, 300).map((record) => h("li", {}, h("button", { onclick: () => openCall(record.id) },
         h("span", { class: "what" }, brief(record)), h("span", { class: "when" }, ago(finished(record))),
         h("span", { class: "sub" }, [record.label || "no run label", `call ${record.id}`].join(" · ")))))) : h("p", { class: "quiet" }, "Nothing here yet."));
@@ -1073,7 +1118,7 @@
     if (!record) return;
     visit({ call: id }, back);
     data.selected = { id }; markSelected();
-    openDrawer(h("p", { class: "eyebrow" }, `Call ${id}`), h("h2", { class: "d-title" }, headline(record)), h("p", { class: "d-meta" }, "Loading…"));
+    openDrawer(h("p", { class: "eyebrow" }, `Call ${id}`), h("h2", { class: "d-title", tabindex: "-1" }, headline(record)), h("p", { class: "d-meta" }, "Loading…"));
     let full;
     try { full = await fullRecord(id); } catch (error) { body.append(h("div", { class: "notice" }, error.message)); return; }
     if (record.trigger) await known([Number(String(record.trigger).split(":")[0])]); // the call that triggered it may be an older one
@@ -1090,7 +1135,7 @@
       toggles.push(button);
       return button;
     };
-    const copy = (value, labelText) => h("button", { class: "ghost small", onclick: (event) => navigator.clipboard.writeText(value).then(() => { event.target.textContent = "Copied"; setTimeout(() => (event.target.textContent = labelText), 1200); }) }, labelText);
+    const copy = (value, labelText) => h("button", { class: "ghost small", onclick: (event) => navigator.clipboard.writeText(value).then(() => { announce(`${labelText}: copied`); event.target.textContent = "Copied"; setTimeout(() => (event.target.textContent = labelText), 1200); }) }, labelText);
     const errorText = failed(record) ? (full.response?.detail?.message ?? full.response?.error ?? record.error ?? `Status ${record.status}`) : null;
     const entries = Object.entries(questions), alone = entries.length === 1, source = record.source ?? { kind: "legacy" };
     const runtimeWarnings = Array.isArray(full.response?.runtime?.warnings) ? full.response.runtime.warnings.filter((value) => typeof value === "string") : [];
@@ -1106,7 +1151,7 @@
     state.hidden = true;
     openDrawer(
       h("p", { class: "d-meta" }, [clock(record.at), `answered in ${seconds(record.elapsedMs)}`].join(" · ")),
-      h("div", { class: "d-head" }, h("h2", { class: "d-title" }, alone && record.questions[0] ? questionOf(record.questions[0]) : entries.length ? `${entries.length} questions in one call` : headline(record)), viewState),
+      h("div", { class: "d-head" }, h("h2", { class: "d-title", tabindex: "-1" }, alone && record.questions[0] ? questionOf(record.questions[0]) : entries.length ? `${entries.length} questions in one call` : headline(record)), viewState),
       state,
       h("p", { class: "truth-boundary" }, "Model-observed fields are shown as returned. Event ids, selected-probability labels, nearest score levels, and graph styling are LayaView-derived."),
       sourceBlock,
@@ -1137,7 +1182,7 @@
   function about() {
     const m = data.meta; if (!m) return;
     $("#run-line").textContent = `${location.origin}/v1/systemone`;
-    $("#about-facts").replaceChildren(h("span", {}, "Each call is saved whole, what was asked and what Laya answered, in a database ", h("span", { class: "hint", "data-tip": m.database }, "on this computer"), "."));
+    $("#about-facts").replaceChildren(h("span", {}, "Each call is saved whole, what was asked and what Laya answered, in a database ", h("span", { class: "hint", tabindex: "0", "data-tip": m.database, "aria-description": m.database }, "on this computer"), "."));
     $("#empty").hidden = data.records.length > 0;
   }
   // one popover at a time: how to use, or the layout menu
@@ -1149,7 +1194,7 @@
     $(panel).hidden = !open; $(button).setAttribute("aria-expanded", String(open));
   }
   addEventListener("pointerdown", (event) => { if (!POPOVERS.some(([b, p]) => $(b).contains(event.target) || $(p).contains(event.target))) closePopovers(); }); // a press anywhere else closes them
-  $("#about").addEventListener("click", () => popover("#about", "#about-panel"));
+  $("#about").addEventListener("click", (event) => { popover("#about", "#about-panel"); if (event.detail === 0 && !$("#about-panel").hidden) $("#about-panel").querySelector("button, a")?.focus(); }); // from the keyboard: into the panel
   // the layout menu opens under a mouse and closes a moment after it leaves; a tap or the keyboard toggles it
   let layoutClose = 0;
   const layoutOpen = () => !$("#layout-panel").hidden;
@@ -1157,10 +1202,10 @@
     el.addEventListener("pointerenter", (event) => { if (event.pointerType !== "mouse") return; clearTimeout(layoutClose); if (!layoutOpen()) popover("#layout", "#layout-panel"); });
     el.addEventListener("pointerleave", (event) => { if (event.pointerType !== "mouse") return; clearTimeout(layoutClose); layoutClose = setTimeout(() => { if (layoutOpen()) popover("#layout", "#layout-panel"); }, 300); });
   }
-  $("#layout").addEventListener("click", (event) => { if (event.pointerType !== "mouse") popover("#layout", "#layout-panel"); });
+  $("#layout").addEventListener("click", (event) => { if (event.pointerType !== "mouse") popover("#layout", "#layout-panel"); if (event.detail === 0 && layoutOpen()) $("#traces").focus(); });
   document.addEventListener("click", (event) => {
     const button = event.target.closest("[data-copy]");
-    if (button) navigator.clipboard.writeText($("#" + button.dataset.copy).textContent).then(() => { button.textContent = "Copied"; setTimeout(() => (button.textContent = "Copy"), 1200); });
+    if (button) navigator.clipboard.writeText($("#" + button.dataset.copy).textContent).then(() => { announce("Copied"); button.textContent = "Copied"; setTimeout(() => (button.textContent = "Copy"), 1200); });
   });
   function openSearch() { $("#search").hidden = false; $("#query").focus(); $("#query").select(); }
   $("#find").addEventListener("click", () => ($("#search").hidden ? openSearch() : ($("#search").hidden = true)));
@@ -1175,13 +1220,17 @@
       if ($("#query").value.trim() === q) openList(`“${q}”`, `${plural(ids.length, "call")} mention${ids.length === 1 ? "s" : ""} it`, ids.filter((id) => visible(data.byId.get(id) ?? {})));
     }, 250);
   });
-  document.addEventListener("pointerover", (event) => {
-    const el = event.target.closest?.("[data-tip]"); if (!el) return;
+  function tipFor(el) {
     const r = el.getBoundingClientRect(); tip.replaceChildren(el.getAttribute("data-tip")); tip.hidden = false;
     tip.style.left = `${Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, r.left + r.width / 2 - tip.offsetWidth / 2))}px`;
     tip.style.top = `${r.bottom + 8 + tip.offsetHeight > innerHeight ? r.top - tip.offsetHeight - 8 : r.bottom + 8}px`;
-  });
+  }
+  document.addEventListener("pointerover", (event) => { const el = event.target.closest?.("[data-tip]"); if (el) tipFor(el); });
   document.addEventListener("pointerout", (event) => { if (event.target.closest?.("[data-tip]")) hideTip(); });
+  // the same tips for the keyboard, and in words for a screen reader where the tip says more than the button's name
+  document.addEventListener("focusin", (event) => { const el = event.target.closest?.("[data-tip]"); if (el && el.getClientRects().length) tipFor(el); });
+  document.addEventListener("focusout", (event) => { if (event.target.closest?.("[data-tip]")) hideTip(); });
+  for (const el of document.querySelectorAll("[data-tip]")) if (el.getAttribute("role") !== "img" && !el.hasAttribute("aria-description") && el.getAttribute("aria-label") !== el.dataset.tip) el.setAttribute("aria-description", el.dataset.tip);
 
   // ---------- reset ----------
   // Reset view puts this browser's view back to its defaults: the layout switches, hand-moved questions, the run
@@ -1202,16 +1251,188 @@
   }
   window.layaviewReset = { view: resetView, clearHistory, reload };
   $("#reset-view").addEventListener("click", resetView);
-  $("#clear-history").addEventListener("click", () => { $("#clear-confirm").hidden = false; $("#clear-yes").disabled = false; });
-  $("#clear-no").addEventListener("click", () => { $("#clear-confirm").hidden = true; });
+  $("#clear-history").addEventListener("click", () => { $("#clear-confirm").hidden = false; $("#clear-yes").disabled = false; $("#clear-no").focus(); }); // the safe choice first
+  $("#clear-no").addEventListener("click", () => { $("#clear-confirm").hidden = true; $("#clear-history").focus(); });
   $("#clear-yes").addEventListener("click", async () => {
     $("#clear-yes").disabled = true;
     try {
       const { cleared, backup } = await clearHistory();
       $("#clear-words").replaceChildren(`Cleared ${plural(cleared, "call")}. Backup: `, h("span", { class: "mono" }, backup));
+      announce(`Cleared ${plural(cleared, "call")}. A backup was kept.`);
       setTimeout(reload, 1500);
-    } catch (error) { $("#clear-words").textContent = `Nothing was cleared: ${error.message}`; $("#clear-yes").disabled = false; }
+    } catch (error) { $("#clear-words").textContent = `Nothing was cleared: ${error.message}`; announce(`Nothing was cleared: ${error.message}`); $("#clear-yes").disabled = false; }
   });
+
+  // ---------- the text twin, Save image and Crop ----------
+  // One description of what the map shows backs everything that is not the picture: the screen reader's words for the
+  // map and the crop box, the agent's describe tool, and the text saved inside each PNG. A model or a person who cannot
+  // see the map reads the same thing the picture shows. Nothing leaves this browser: an image is a download, never an
+  // upload, and the browser names it afresh rather than overwrite a file.
+  const cap = globalThis.layaviewCapture;
+  const announcer = $("#announce");
+  /** Words for a screen reader, said once: the live region is emptied first so the same words twice are said twice. */
+  function announce(words) { announcer.textContent = ""; setTimeout(() => { announcer.textContent = words; }, 50); }
+  let liveState = null;
+  function setLive(on) {
+    if (on === liveState) return;
+    const before = liveState; liveState = on;
+    $("#pulse").setAttribute("aria-label", on ? "Live" : "The proxy is not answering");
+    if (before !== null) announce(on ? "Live again." : "The proxy is not answering.");
+  }
+  const screenBox = (body) => ({ x: Math.round(view.x + (body.x - body.w / 2) * view.k), y: Math.round(view.y + (body.y - body.h / 2) * view.k), w: Math.round(body.w * view.k), h: Math.round(body.h * view.k) });
+  const drawerWords = () => !here || !drawer.classList.contains("open") ? null : here.call ? `call ${here.call}` : `the list "${here.list[0]}"`;
+  /** What the map shows now, as JSON: the same things the picture shows, with where each sits on the screen. */
+  function describeView() {
+    const now = clockNow(), questions = [];
+    let invalid = null;
+    for (const kind of present()) {
+      if (!kind.revealed) continue;
+      if (kind.special) { invalid = { count: kind.count, box: screenBox(kind) }; continue; }
+      const asks = kind.asks || human(kind.name), from = kind.parent;
+      questions.push({
+        key: kind.key, asks, asked: kind.count, fading: presence(kind, now) < 1, box: screenBox(kind),
+        after: from ? `after ${from.label ?? human(from.name)} to "${clip(from.kind.asks || human(from.kind.name), 60)}"` : null,
+        answers: [...kind.options.values()].filter((o) => o.revealed).map((o) => ({
+          name: o.name, label: o.label ?? human(o.name), chosen: o.count, latest: typeof o.latest === "number" ? o.latest : null,
+          origin: o.count ? "chosen" : o.latestOrigin ?? "derived", box: screenBox(o),
+        })),
+      });
+    }
+    const shown = data.records.filter(visible).length, jev = world.jev;
+    return {
+      schema: cap.SCHEMA, at: new Date().toISOString(),
+      viewport: { width: innerWidth, height: innerHeight },
+      view: { zoom: Math.round(view.k * 1000) / 1000, panX: Math.round(view.x), panY: Math.round(view.y), autoZoom: !view.user },
+      layout: { traces: data.traces, dedupe: data.dedupe, colours: data.colours },
+      run: runName(data.run), calls: { shown, total: data.records.length + data.older, older: data.older },
+      selected: data.selected?.id ?? null, drawer: drawerWords(), focus: data.focus && world.kinds.has(data.focus) ? world.kinds.get(data.focus).asks || human(data.focus) : null,
+      region: null,
+      laya: { box: { x: Math.round(view.x + (jev.x - 18) * view.k), y: Math.round(view.y + (jev.y - 18) * view.k), w: Math.round(36 * view.k), h: Math.round(36 * view.k) }, inView: true },
+      questions, questionCount: questions.length, invalid,
+    };
+  }
+  const screen = () => ({ width: innerWidth, height: innerHeight });
+  /** The description of the whole view, or of a region of it; an error for a region that cannot be used. */
+  function describe(region) {
+    const checked = cap.checkRegion(region, screen());
+    if (checked.error) return { error: checked.error };
+    const description = checked.region ? cap.inRegion(describeView(), checked.region) : describeView();
+    return { description, text: cap.describeText(description) };
+  }
+  /** The map as it is now, drawn afresh without the hover card, on the page's own colour. */
+  function frame() {
+    const was = hover; hover = null; hideTip();
+    try { paint(performance.now()); } finally { hover = was; }
+    const shot = h("canvas", { width: canvas.width, height: canvas.height }), c = shot.getContext("2d");
+    c.fillStyle = colors.paper; c.fillRect(0, 0, shot.width, shot.height); c.drawImage(canvas, 0, 0);
+    return { shot, scale: canvas.width / innerWidth, description: describeView() };
+  }
+  function cut({ shot, scale }, region) {
+    if (!region) return shot;
+    const out = h("canvas", { width: Math.max(1, Math.round(region.width * scale)), height: Math.max(1, Math.round(region.height * scale)) });
+    out.getContext("2d").drawImage(shot, region.x * scale, region.y * scale, region.width * scale, region.height * scale, 0, 0, out.width, out.height);
+    return out;
+  }
+  /** A PNG with its description inside it: the plain words under "Description", the JSON under "layaview:view". */
+  async function pngOf(picture, description) {
+    const blob = await new Promise((resolve, reject) => picture.toBlob((b) => (b ? resolve(b) : reject(Error("the browser could not make the image"))), "image/png"));
+    return cap.withText(new Uint8Array(await blob.arrayBuffer()), { Description: cap.describeText(description), "layaview:view": JSON.stringify(description) });
+  }
+  function download(bytes, name) {
+    const url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
+    const a = h("a", { href: url, download: name }); document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+  function base64(bytes) { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); }
+  /** A picture of the view or a region of it, with its description. Saved as a download only when asked. */
+  async function capture({ region = null, save = false, snap = null } = {}) {
+    const checked = cap.checkRegion(region, screen());
+    if (checked.error) return { error: checked.error };
+    const taken = snap ?? frame(), description = checked.region ? cap.inRegion(taken.description, checked.region) : taken.description;
+    const bytes = await pngOf(cut(taken, checked.region), description), name = cap.fileName(new Date(), !!checked.region);
+    if (save) download(bytes, name);
+    return { bytes, base64: base64(bytes), fileName: name, saved: save, description, text: cap.describeText(description) };
+  }
+  window.layaviewView = { describe, capture: (options) => capture(options).then(({ bytes, ...rest }) => rest) };
+  const said = (result) => `${result.description.questionCount === 1 ? "1 question" : `${result.description.questionCount} questions`} described inside the image`;
+  $("#save-image").addEventListener("click", async () => {
+    try { const result = await capture({ save: true }); announce(`Saved ${result.fileName}, ${said(result)}.`); }
+    catch (error) { announce(`The image was not saved: ${error.message}`); }
+  });
+
+  // Crop: the map holds still while you draw a box over it (what you see is what is saved). A drag draws a new box,
+  // drags the box to move it, or its corner to resize it. From the keyboard, arrows move it, Shift with arrows resizes
+  // it, Alt makes each step one pixel, Enter saves and Escape cancels.
+  const crop = { el: $("#crop"), box: $("#crop-box"), rect: null, snap: null, back: null, inerted: [], drag: null };
+  const cropOpen = () => !crop.el.hidden;
+  function showCrop() {
+    const r = crop.rect, inside = cap.inRegion(crop.snap.description, r).questionCount;
+    Object.assign(crop.box.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px` });
+    crop.box.setAttribute("aria-label", `Crop area ${r.width} by ${r.height} pixels at ${r.x}, ${r.y}; ${inside === 1 ? "1 question" : `${inside} questions`} inside`);
+    $("#crop-size").textContent = `${r.width} × ${r.height} · ${inside === 1 ? "1 question" : `${inside} questions`}`;
+  }
+  function openCrop() {
+    if (cropOpen()) return;
+    closePopovers(); hideTip();
+    crop.snap = frame(); crop.back = document.activeElement;
+    const shot = $("#crop-shot");
+    shot.width = crop.snap.shot.width; shot.height = crop.snap.shot.height; shot.style.width = `${innerWidth}px`; shot.style.height = `${innerHeight}px`;
+    shot.getContext("2d").drawImage(crop.snap.shot, 0, 0);
+    const A = world.area, w = (A.r - A.l) * 0.6, hh = (A.b - A.t) * 0.6;
+    crop.rect = cap.clampRect({ x: (A.l + A.r - w) / 2, y: (A.t + A.b - hh) / 2, width: w, height: hh }, screen());
+    crop.inerted = [...document.body.children].filter((el) => el !== crop.el && el !== announcer && !el.inert);
+    for (const el of crop.inerted) el.inert = true; // the dialog alone, for the keyboard and a screen reader
+    crop.el.hidden = false; showCrop(); crop.box.focus();
+  }
+  function closeCrop() {
+    crop.el.hidden = true; crop.drag = null;
+    for (const el of crop.inerted) el.inert = false;
+    crop.inerted = []; crop.snap = null;
+    (crop.back?.isConnected && crop.back !== document.body ? crop.back : $("#crop-open")).focus();
+  }
+  async function saveCrop() {
+    try { const result = await capture({ region: crop.rect, save: true, snap: crop.snap }); closeCrop(); announce(`Saved ${result.fileName}, ${said(result)}.`); }
+    catch (error) { announce(`The crop was not saved: ${error.message}`); }
+  }
+  $("#crop-open").addEventListener("click", openCrop);
+  $("#crop-save").addEventListener("click", saveCrop);
+  $("#crop-cancel").addEventListener("click", () => { closeCrop(); announce("Crop cancelled."); });
+  $("#crop-copy").addEventListener("click", () => {
+    const text = cap.describeText(cap.inRegion(crop.snap.description, crop.rect));
+    navigator.clipboard.writeText(text).then(() => announce("Description copied."), () => announce("The description could not be copied."));
+  });
+  crop.el.addEventListener("keydown", (event) => {
+    if (event.key === "Tab") return;
+    event.stopPropagation(); // the page's own keys (Escape closing the drawer, / for search) wait until the crop is done
+    if (event.key === "Escape") { event.preventDefault(); closeCrop(); announce("Crop cancelled."); return; }
+    if (event.target !== crop.box) return;
+    if (event.key === "Enter") { event.preventDefault(); saveCrop(); return; }
+    const next = cap.nudge(crop.rect, event.key, { shift: event.shiftKey, alt: event.altKey }, screen());
+    if (next) { event.preventDefault(); crop.rect = next; showCrop(); }
+  });
+  crop.el.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || event.target.closest(".crop-bar")) return;
+    const r = crop.rect, mode = event.target === $("#crop-handle") ? "resize" : event.target === crop.box ? "move" : "draw";
+    crop.drag = { mode, x: event.clientX, y: event.clientY, start: { ...r } };
+    crop.el.setPointerCapture(event.pointerId); crop.box.focus(); event.preventDefault();
+  });
+  crop.el.addEventListener("pointermove", (event) => {
+    const d = crop.drag; if (!d) return;
+    const dx = event.clientX - d.x, dy = event.clientY - d.y, s = d.start;
+    const next = d.mode === "move" ? { ...s, x: s.x + dx, y: s.y + dy } : d.mode === "resize" ? { ...s, width: s.width + dx, height: s.height + dy } : cap.fromCorners(d.x, d.y, event.clientX, event.clientY);
+    crop.rect = cap.clampRect(next, screen()); showCrop();
+  });
+  crop.el.addEventListener("pointerup", () => { crop.drag = null; });
+  crop.el.addEventListener("pointercancel", () => { crop.drag = null; });
+
+  // the map's words for a screen reader, kept to what the map shows now; the whole description is a tool and a PNG away
+  let lastWords = "";
+  setInterval(() => {
+    if (!drawn || cropOpen()) return;
+    const words = cap.describeText(describeView()).split("\n");
+    const short = words.length > 13 ? [...words.slice(0, 12), `…and ${words.length - 12} more lines in the full description.`].join("\n") : words.join("\n");
+    if (short !== lastWords) { lastWords = short; $("#map-description").textContent = short; }
+  }, 2000);
 
   // ---------- live ----------
   let drawn = false, fresh = []; // calls read and not yet shown: kept across polls, so a page that failed loses none of the pages before it
@@ -1232,8 +1453,8 @@
       about();
       // the first visit in this browser opens on what Layaview is and how to use it
       if (first && !remembered("welcomed", false) && $("#about-panel").hidden && !drawer.classList.contains("open")) { remember("welcomed", true); popover("#about", "#about-panel"); } // not over a call a link opened: next time
-      $("#pulse").className = "pulse on"; $("#pulse").dataset.tip = "Live";
-    } catch { $("#pulse").className = "pulse"; $("#pulse").dataset.tip = "The proxy is not answering"; }
+      $("#pulse").className = "pulse on"; $("#pulse").dataset.tip = "Live"; setLive(true);
+    } catch { $("#pulse").className = "pulse"; $("#pulse").dataset.tip = "The proxy is not answering"; setLive(false); }
     setTimeout(poll, POLL_MS);
   }
   readColors();
