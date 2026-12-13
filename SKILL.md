@@ -73,6 +73,8 @@ POST `{ source, request, label?, trigger? }` to `http://127.0.0.1:4777/_/api/ing
 
 ## Read records back
 
+For these private GETs, send the viewer's exact Origin as a header (default: `Origin: http://127.0.0.1:4777`). Browser fetches may instead supply `Sec-Fetch-Site: same-origin`. Missing both or sending conflicting signals returns 403.
+
 - `GET /_/api/records?since=<n>` - summaries in finish order
 - `GET /_/api/records?ids=<id>,<id>` - named calls
 - `GET /_/api/records/<id>` - one full call

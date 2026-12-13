@@ -61,6 +61,9 @@ Laya's answers and refusals are recorded, and so are 502s. The 400s, 413s and 40
 
 ## Read what was recorded (JSON, from this machine only)
 
+Native clients must send the viewer's own Origin header on these GETs: Origin: http://127.0.0.1:4777
+Browser fetches need a matching Origin or Sec-Fetch-Site: same-origin. Missing both or conflicting signals return 403.
+
 - GET http://127.0.0.1:4777/_/api/records?since=<n>: summaries in the order calls finished, at most 5,000 at a time.
 - GET http://127.0.0.1:4777/_/api/records?ids=<id>,<id>: summaries of named calls, at most 1,000.
 - GET http://127.0.0.1:4777/_/api/records/<id>: one call, the request sent to Laya and the response it returned.

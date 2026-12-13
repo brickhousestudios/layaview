@@ -36,12 +36,14 @@ against.
   follow.
 - **Browser guards.** Layaview checks Host and Origin so a web page on
   another site cannot drive it from a browser. These are browser guards,
-  not authentication: a non-browser program on the machine is unaffected
-  by them, by design.
-- **Private API reads.** A supplied Origin must match the viewer even
-  without Fetch Metadata, using HTTP on loopback and HTTPS on the configured
-  Tailscale Serve host. The existing cross-site Fetch Metadata denial still
-  applies. Native clients without these headers remain supported.
+  not authentication: a native program on the machine can set these headers.
+- **Private API reads.** Records and search require an exact Origin (HTTP
+  on loopback, HTTPS on the configured Tailscale Serve host) or browser
+  `Sec-Fetch-Site: same-origin`. Every supplied signal must agree. Missing
+  both is refused before storage work, including for older browsers; native
+  readers must explicitly send the viewer's Origin. The page, scripts,
+  styles and guide remain reachable without those headers. The page polls
+  on load, so it refuses embedding by other origins.
 - **Demo activation.** Both demo pages deny framing and require a top-level
   Start action. The event stream checks the page ticket and any supplied
   browser origin/site headers before adding a watcher. This is not a login.

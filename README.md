@@ -133,7 +133,9 @@ A prepared three-item history lives in `demo/history-fixture.json` (a transcript
 
 ## Local-only security model
 
-Private GETs accept local programs without an Origin; a supplied Origin must match this viewer, including its scheme and port. The Pixel Knight and Support Desk demos cannot be framed. Open either demo directly and choose **Start local inference** to subscribe. Closing the last demo tab stops new turns.
+Private GETs require the viewer's exact Origin (scheme, host and port) or browser `Sec-Fetch-Site: same-origin`. Missing both signals or sending conflicting ones returns 403. For a native client, send the viewer's Origin, e.g. `curl -H 'Origin: http://127.0.0.1:4777' 'http://127.0.0.1:4777/_/api/records?limit=1'`. This browser guard is not a login. Open the viewer directly with a browser that supplies same-origin metadata; a browser or proxy stripping both signals cannot read history.
+
+The Pixel Knight and Support Desk demos cannot be framed. Open either demo directly and choose **Start local inference** to subscribe. Closing the last demo tab stops new turns.
 
 Layaview and the included adapter bind to `127.0.0.1` only by default. Layaview keeps Jeview's Host and Origin protections and strips caller authorization, cookies, origins, and its own control headers before forwarding a request.
 

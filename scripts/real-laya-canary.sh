@@ -165,7 +165,8 @@ curl -fsS --max-time 120 \
   --data-binary "@$REQUEST" \
   "http://127.0.0.1:$VIEW_PORT/brickhouse-real-canary/v1/systemone" >"$RESPONSE"
 
-curl -fsS --max-time 10 "http://127.0.0.1:$VIEW_PORT/_/api/records/1" >"$RECORD"
+VIEW_BASE="http://127.0.0.1:$VIEW_PORT"
+curl -fsS --max-time 10 -H "Origin: ${VIEW_BASE%:80}" "$VIEW_BASE/_/api/records/1" >"$RECORD"
 
 "$PYTHON" "$ROOT/scripts/validate_real_laya_canary.py" \
   "$REQUEST" \

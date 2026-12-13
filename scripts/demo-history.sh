@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 PORT=${LAYAVIEW_PORT:-4777}
 BASE="http://127.0.0.1:$PORT"
 FIXTURE=${1:-demo/history-fixture.json}
-if ! curl -fs "$BASE/_/api/records?limit=1" >/dev/null 2>&1; then
+if ! curl -fs -H "Origin: ${BASE%:80}" "$BASE/_/api/records?limit=1" >/dev/null 2>&1; then
   echo "No Layaview viewer is answering at $BASE." >&2
   echo "Start the local stack first:  scripts/run-layaview.sh" >&2
   echo "Then run this script again in another terminal." >&2

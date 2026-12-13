@@ -60,7 +60,8 @@ const layaAnswer = JSON.stringify({
   },
   usage: { input_tokens: 1000 },
 });
-const records = async (base: string) => (await (await fetch(`${base}/_/api/records`)).json()) as {
+const privateGet = (url: string) => fetch(url, { headers: { origin: new URL(url).origin } });
+const records = async (base: string) => (await (await privateGet(`${base}/_/api/records`)).json()) as {
   cursor: number; records: JeviewSummary[]; database: string; laya: string;
 };
 
@@ -95,10 +96,10 @@ test("transcript/history ingestion uses the same Laya path and preserves source 
   assert.equal(summary!.events[0]!.model.observed.probabilities!.bug_report, 0.61234567);
   assert.equal(summary!.events[0]!.derived.selectedProbability, 0.61234567);
   assert.equal(summary!.events[0]!.derived.uncertainty.confidence, "missing");
-  const full = await (await fetch(`${base}/_/api/records/1`)).json() as { request: unknown; response: unknown };
+  const full = await (await privateGet(`${base}/_/api/records/1`)).json() as { request: unknown; response: unknown };
   assert.deepEqual(full.request, importedRequest);
   assert.deepEqual(full.response, JSON.parse(answer));
-  assert.deepEqual(((await (await fetch(`${base}/_/api/search?q=deployment+succeeded`)).json()) as { ids: number[] }).ids, [1]);
+  assert.deepEqual(((await (await privateGet(`${base}/_/api/search?q=deployment+succeeded`)).json()) as { ids: number[] }).ids, [1]);
   const before = upstream.seen.length;
   const refused = await fetch(`${base}/_/api/ingest`, { method: "POST", headers: { origin: "https://attacker.example", "content-type": "application/json" }, body: JSON.stringify({ source, request: importedRequest }) });
   assert.equal(refused.status, 403);
@@ -195,7 +196,7 @@ test("ingest refuses malformed envelopes unrecorded, records adapter failure wit
   const listed = (await records(reopened.base)).records;
   assert.deepEqual(listed.map((r) => [r.id, r.trigger]), [[1, null], [2, "1:kind"]]);
   assert.equal(listed[1]!.events[0]!.parentEventId, "1:kind");
-  assert.deepEqual(((await (await fetch(`${reopened.base}/_/api/search?q=quixotic`)).json()) as { ids: number[] }).ids, [2, 1]);
+  assert.deepEqual(((await (await privateGet(`${reopened.base}/_/api/search?q=quixotic`)).json()) as { ids: number[] }).ids, [2, 1]);
   const dead = await proxy(t, "http://127.0.0.1:9/v1/systemone", { dir });
   const failedImport = await post(dead.base, { label: "chain", source, request: req });
   assert.equal(failedImport.status, 502);
@@ -237,7 +238,7 @@ test("a Laya request needs no key, keeps the body whole, strips caller auth, add
     { id: "is_urgent", type: "noul", asks: "Is it urgent?", noul: 0.04, p: 0.96 },
     { id: "severity", type: "score", asks: "How severe?", levels: 4, score: 2.1, confidence: 0.7, p: 0.7, probabilities: { "0": 0.03, "1": 0.17, "2": 0.7, "3": 0.1 } },
   ]);
-  const record = await (await fetch(`${base}/_/api/records/${summary.id}`)).json() as { request: unknown; response: unknown };
+  const record = await (await privateGet(`${base}/_/api/records/${summary.id}`)).json() as { request: unknown; response: unknown };
   assert.deepEqual([record.request, record.response], [JSON.parse(layaBody), JSON.parse(layaAnswer)]);
 
   await fetch(`${base}/june/laya/v1/systemone`, { method: "POST", body: layaBody });
@@ -306,7 +307,7 @@ test("Laya refusals pass through without an API-key gate, while unsupported rout
 
   assert.equal((await fetch(`${base}/v1/systemone`)).status, 405);
   assert.equal((await fetch(`${base}/openrouter/api/v1/chat/completions`, { method: "POST", body: "{}" })).status, 405);
-  assert.equal((await fetch(`${base}/_/api/settings`)).status, 404);
+  assert.equal((await privateGet(`${base}/_/api/settings`)).status, 404);
   assert.equal(upstream.seen.length, 1);
 });
 
@@ -347,7 +348,7 @@ test("the viewer marks imported provenance as caller-supplied and unverified, in
   assert.equal(imported.status, 200);
   const [summary] = (await records(base)).records;
   assert.equal(summary!.source.trust, "caller-supplied-unverified");
-  const full = await (await fetch(`${base}/_/api/records/${summary!.id}`)).json() as { summary: JeviewSummary };
+  const full = await (await privateGet(`${base}/_/api/records/${summary!.id}`)).json() as { summary: JeviewSummary };
   assert.equal(full.summary.source.trust, "caller-supplied-unverified");
   assert.equal(full.summary.events[0]!.provenance.source.trust, "caller-supplied-unverified");
 });
@@ -372,10 +373,40 @@ test("a page on another site cannot send model calls or read the private API, an
 
   const get = (path: string, site: string) => new Promise<number>((accept, reject) => httpRequest({ host: "127.0.0.1", port: new URL(base).port, path, headers: { "sec-fetch-site": site } }, (res) => { res.resume(); accept(res.statusCode ?? 0); }).on("error", reject).end());
   assert.deepEqual(await Promise.all([get("/_/api/search?q=login", "cross-site"), get("/_/api/records", "cross-site")]), [403, 403]);
-  assert.deepEqual(await Promise.all([get("/_/api/search?q=login", "same-origin"), get("/_/api/records", "same-site"), get("/", "cross-site"), get("/llms.txt", "cross-site")]), [200, 200, 200, 200]);
+  assert.deepEqual(await Promise.all([get("/_/api/search?q=login", "same-origin"), get("/_/api/records", "same-site"), get("/", "cross-site"), get("/llms.txt", "cross-site")]), [200, 403, 200, 200]);
 });
 
-test("private GETs require a matching Origin even without Fetch Metadata; navigation and native clients still work", async (t) => {
+test("private GETs without proven browser origin stop before records, detail or search work", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "layaview-"));
+  const { server, store } = createJeview({ dir });
+  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  const reads = (["latest", "list", "summariesOf", "read", "search"] as const).map(name => t.mock.method(store, name));
+  const host = "127.0.0.1:4777";
+  // In-process request/response doubles: no socket, adapter or browser.
+  const status = (url: string, headers: Record<string, string>) => new Promise<number>(resolve => {
+    let code = 0;
+    server.emit("request", { method: "GET", url, headers: { host, ...headers } }, {
+      writeHead(value: number) { code = value; }, end() { resolve(code); },
+    });
+  });
+  for (const path of ["/_/api/records", "/_/api/records?latest=1", "/_/api/records?ids=1", "/_/api/records/1", "/_/api/search?q=ok"]) {
+    assert.equal(await status(path, {}), 403);
+    assert.equal(await status(path, { accept: "application/json", referer: `http://${host}/` }), 403);
+    for (const site of ["same-site", "none", "unknown", ""]) {
+      assert.equal(await status(path, { "sec-fetch-site": site }), 403);
+      assert.equal(await status(path, { origin: `http://${host}`, "sec-fetch-site": site }), 403);
+    }
+  }
+  for (const read of reads) assert.equal(read.mock.callCount(), 0);
+  for (const path of ["/", "/_/ui/app.js", "/_/ui/app.css", "/_/ui/webmcp.js", "/llms.txt"])
+    assert.equal(await status(path, {}), 200);
+  assert.equal(await status("/_/api/records?latest=1", { "sec-fetch-site": "same-origin" }), 200);
+  assert.equal(await status("/_/api/records?since=0", { "sec-fetch-site": "same-origin" }), 200);
+  assert.equal(await status("/_/api/search?q=ok", { origin: `http://${host}` }), 200);
+  assert.deepEqual(reads.map(read => read.mock.callCount()), [1, 2, 0, 0, 1]);
+});
+
+test("private GETs accept the viewer's own origin or same-origin fetches and reject conflicting signals", async (t) => {
   const { base, port } = await proxy(t, "http://127.0.0.1:9/v1/systemone", { allowHost: "node.tail1234.ts.net" });
   const get = (path: string, headers: Record<string, string>) => new Promise<number>((resolve, reject) => {
     httpRequest({ host: "127.0.0.1", port, path, method: "GET", headers }, res => {
@@ -388,8 +419,9 @@ test("private GETs require a matching Origin even without Fetch Metadata; naviga
       assert.equal(await get(path, { origin }), 403);
   }
   for (const path of ["/_/api/records", "/_/api/search?q=ok"]) {
-    assert.equal(await get(path, {}), 200);
     assert.equal(await get(path, { origin: base }), 200);
+    assert.equal(await get(path, { "sec-fetch-site": "same-origin" }), 200);
+    assert.equal(await get(path, { origin: base, "sec-fetch-site": "same-origin" }), 200);
     assert.equal(await get(path, { origin: base, "sec-fetch-site": "cross-site" }), 403);
     assert.equal(await get(path, { origin: "https://foreign.example", "sec-fetch-site": "same-origin" }), 403);
     assert.equal(await get(path, { host: "node.tail1234.ts.net:443", origin: "https://node.tail1234.ts.net" }), 200);
@@ -413,7 +445,7 @@ test("the viewer answers loopback hosts only, serves Layaview, and a non-JSON bo
   const upstream = await laya(t, () => ({ status: 400, body: "bad request" }));
   const { base } = await proxy(t, upstream.url);
   const port = new URL(base).port;
-  const status = (host: string) => new Promise<number>((accept, reject) => httpRequest({ host: "127.0.0.1", port, path: "/_/api/records", headers: { host } }, (res) => { res.resume(); accept(res.statusCode ?? 0); }).on("error", reject).end());
+  const status = (host: string) => new Promise<number>((accept, reject) => httpRequest({ host: "127.0.0.1", port, path: "/_/api/records", headers: { host, "sec-fetch-site": "same-origin" } }, (res) => { res.resume(); accept(res.statusCode ?? 0); }).on("error", reject).end());
   assert.equal(await status(`localhost:${port}`), 200);
   assert.equal(await status("attacker.example"), 403);
   assert.deepEqual(await Promise.all([`layaview.localhost:${port}`, "my.layaview.localhost"].map(status)), [200, 200]);
@@ -421,13 +453,15 @@ test("the viewer answers loopback hosts only, serves Layaview, and a non-JSON bo
   const page = await fetch(`${base}/`);
   assert.equal(page.headers.get("content-type"), "text/html; charset=utf-8");
   assert.match(page.headers.get("content-security-policy") ?? "", /script-src 'self'/);
+  assert.match(page.headers.get("content-security-policy") ?? "", /frame-ancestors 'self'/);
+  assert.equal(page.headers.get("x-frame-options"), "SAMEORIGIN");
   assert.match(await page.text(), /<title>Layaview<\/title>/);
   assert.equal((await fetch(`${base}/_/ui/app.js`)).headers.get("content-type"), "text/javascript; charset=utf-8");
   assert.equal((await fetch(`${base}/_/ui/app.css`)).status, 200);
 
   await fetch(`${base}/v1/systemone`, { method: "POST", body: "not json" });
   const [summary] = (await records(base)).records;
-  const record = await (await fetch(`${base}/_/api/records/${summary!.id}`)).json() as { request: unknown; response: unknown };
+  const record = await (await privateGet(`${base}/_/api/records/${summary!.id}`)).json() as { request: unknown; response: unknown };
   assert.deepEqual([summary!.status, summary!.questions, record.request, record.response], [400, [], "not json", "bad request"]);
 });
 
@@ -448,7 +482,7 @@ test("calls survive a restart in the database, ids continue, and search reads ev
   assert.deepEqual(listed.records.map((r) => r.id), [1, 2, 3]);
   assert.equal(listed.records[0]!.stateKey, listed.records[2]!.stateKey);
   assert.notEqual(listed.records[0]!.stateKey, listed.records[1]!.stateKey);
-  const search = async (q: string) => ((await (await fetch(`${base}/_/api/search?q=${encodeURIComponent(q)}`)).json()) as { ids: number[] }).ids;
+  const search = async (q: string) => ((await (await privateGet(`${base}/_/api/search?q=${encodeURIComponent(q)}`)).json()) as { ids: number[] }).ids;
   assert.deepEqual(await search("login"), [3, 1]);
   assert.deepEqual(await search("other_THING"), [2]);
   assert.deepEqual(await search("100%"), [2]);
@@ -461,7 +495,7 @@ test("a long history is paged from the latest calls when asked, and calls are fo
   const { base } = await proxy(t, upstream.url);
   for (let i = 0; i < 5; i++) await fetch(`${base}/v1/systemone`, { method: "POST", body: layaBody });
   type Page = { records: JeviewSummary[]; cursor: number; more: boolean; older?: number };
-  const page = async (query: string) => (await (await fetch(`${base}/_/api/records?${query}`)).json()) as Page;
+  const page = async (query: string) => (await (await privateGet(`${base}/_/api/records?${query}`)).json()) as Page;
   const shape = ({ records, cursor, more, older }: Page) => [records.map((r) => r.id), cursor, more, older ?? null];
 
   assert.deepEqual(shape(await page("since=0&limit=2")), [[1, 2], 2, true, null]);
@@ -500,6 +534,7 @@ test("the local guide and metadata are Laya-native: no key gate, TypeSafe endpoi
   assert.equal(guide.headers.get("content-type"), "text/plain; charset=utf-8");
   const text = await guide.text();
   assert.ok(text.includes(`${base}/v1/systemone`) && text.includes(`${base}/<label>/v1/systemone`) && text.includes("Layaview-Trigger: <event id>"));
+  assert.ok(text.includes(`Origin: ${base}`));
   assert.ok(!/TypeSafe|Jev key|api\.typesafe\.ai/.test(text));
 
   const meta = await records(base);
@@ -513,7 +548,7 @@ test("allowHost permits one explicit hostname (e.g. Tailscale Serve) while still
   const upstream = await laya(t, () => ({ body: layaAnswer }));
   const { port } = await proxy(t, upstream.url, { allowHost: "node.tail1234.ts.net" });
   const raw = (host: string, path = "/_/api/records", method = "GET", headers: Record<string, string> = {}) => new Promise<number>((accept, reject) => {
-    const req = httpRequest({ host: "127.0.0.1", port, path, method, headers: { host, ...headers } }, (res) => { res.resume(); res.on("end", () => accept(res.statusCode ?? 0)); });
+    const req = httpRequest({ host: "127.0.0.1", port, path, method, headers: { host, "sec-fetch-site": "same-origin", ...headers } }, (res) => { res.resume(); res.on("end", () => accept(res.statusCode ?? 0)); });
     req.on("error", reject);
     req.end();
   });

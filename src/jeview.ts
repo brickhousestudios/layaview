@@ -388,6 +388,9 @@ Laya's answers and refusals are recorded, and so are 502s. The 400s, 413s and 40
 
 ## Read what was recorded (JSON, from this machine only)
 
+Native clients must send the viewer's own Origin header on these GETs: Origin: ${origin}
+Browser fetches need a matching Origin or Sec-Fetch-Site: same-origin. Missing both or conflicting signals return 403.
+
 - GET ${origin}/_/api/records?since=<n>: summaries in the order calls finished, at most ${PAGE.toLocaleString("en")} at a time.
 - GET ${origin}/_/api/records?ids=<id>,<id>: summaries of named calls, at most ${IDS_LISTED.toLocaleString("en")}.
 - GET ${origin}/_/api/records/<id>: one call, the request sent to Laya and the response it returned.
@@ -560,24 +563,30 @@ export function createJeview(options: JeviewOptions): Jeview {
       if (req.method !== "GET") return send(res, 405, { error: "Send live Laya requests to /v1/systemone or imported history to /_/api/ingest" });
       // a page on another site cannot read what the API answers, and should not get to make it search either; the viewer
       // itself stays reachable, since a link to it from another site is that kind of request too
+      // Use the same canonical origin for the private read policy and the public client guide.
+      // Host already passed the allowlist. Only the explicit tailnet proxy terminates HTTPS.
+      const { host = "", origin, "sec-fetch-site": site } = req.headers;
+      const viewer = URL.parse(`${LOOPBACK.test(host) ? "http" : "https"}://${host}`);
+      if (!viewer) return send(res, 403, { error: "Host not allowed" });
       if (url.pathname.startsWith("/_/api/")) {
-        // Check Origin independently, including on browsers without Fetch Metadata.
-        // Loopback serves HTTP; the explicitly allowed tailnet host terminates HTTPS.
-        const { host, origin } = req.headers;
-        const scheme = LOOPBACK.test(host ?? "") ? "http" : "https";
-        if (req.headers["sec-fetch-site"] === "cross-site" ||
-            (origin !== undefined && origin.toLowerCase() !== new URL(`${scheme}://${host}`).origin))
-          return send(res, 403, { error: "The API is not for pages on other sites" });
+        // Same-origin GET fetches often omit Origin. Require positive provenance, not
+        // just the absence of a conflict. This is a browser guard, not client authentication.
+        if ((origin === undefined && site === undefined) ||
+            (site !== undefined && site !== "same-origin") ||
+            (origin !== undefined && origin.toLowerCase() !== viewer.origin))
+          return send(res, 403, { error: "Private reads require this viewer's own origin" });
       }
       if (url.pathname === "/llms.txt") {
         res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
-        return void res.end(llmsText(`http://${req.headers.host}`));
+        return void res.end(llmsText(viewer.origin));
       }
       const file = url.pathname === "/" ? "index.html" : /^\/_\/ui\/([a-z-]+\.(?:css|js))$/.exec(url.pathname)?.[1];
       if (file) {
         let content: Buffer;
         try { content = readFileSync(join(ui, file)); } catch { return send(res, 404, { error: "Not found" }); }
-        res.writeHead(200, { "content-type": UI_TYPES[extname(file)]!, "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": CSP });
+        // The viewer polls immediately; only a same-origin page may embed it.
+        const framing = file === "index.html" ? { "x-frame-options": "SAMEORIGIN", "content-security-policy": CSP + "; frame-ancestors 'self'" } : { "content-security-policy": CSP };
+        res.writeHead(200, { "content-type": UI_TYPES[extname(file)]!, "cache-control": "no-store", "x-content-type-options": "nosniff", ...framing });
         return void res.end(content);
       }
       if (url.pathname === "/_/api/records") {
