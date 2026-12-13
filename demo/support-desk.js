@@ -89,12 +89,13 @@ function hear(message) {
   if (thread) reply(thread);
 }
 
-const events = new EventSource("/events");
-events.onmessage = ({ data }) => {
-  const message = JSON.parse(data);
-  if (message.type !== "hello") return hear(message);
-  $("jeview").href = message.jeview;
-  $("feed").replaceChildren(el("p", "waiting", "Waiting for the first customer…")); $("feed").firstChild.id = "waiting"; threads.clear();
-  for (const team of Object.keys(counts)) { counts[team] = 0; const card = document.querySelector(`.team[data-team="${team}"]`); card.querySelector(".count").textContent = "0"; card.querySelector(".last").textContent = ""; }
-  for (const earlier of message.recent) hear(earlier); // what happened before this page opened
-};
+startDemo((events) => {
+  events.onmessage = ({ data }) => {
+    const message = JSON.parse(data);
+    if (message.type !== "hello") return hear(message);
+    $("jeview").href = message.jeview;
+    $("feed").replaceChildren(el("p", "waiting", "Waiting for the first customer…")); $("feed").firstChild.id = "waiting"; threads.clear();
+    for (const team of Object.keys(counts)) { counts[team] = 0; const card = document.querySelector(`.team[data-team="${team}"]`); card.querySelector(".count").textContent = "0"; card.querySelector(".last").textContent = ""; }
+    for (const earlier of message.recent) hear(earlier); // what happened before this page opened
+  };
+});

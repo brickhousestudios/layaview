@@ -38,6 +38,17 @@ against.
   another site cannot drive it from a browser. These are browser guards,
   not authentication: a non-browser program on the machine is unaffected
   by them, by design.
+- **Private API reads.** A supplied Origin must match the viewer even
+  without Fetch Metadata, using HTTP on loopback and HTTPS on the configured
+  Tailscale Serve host. The existing cross-site Fetch Metadata denial still
+  applies. Native clients without these headers remain supported.
+- **Demo activation.** Both demo pages deny framing and require a top-level
+  Start action. The event stream checks the page ticket and any supplied
+  browser origin/site headers before adding a watcher. This is not a login.
+- **History import bounds.** At most 256 questions, answers and warnings
+  each; shared metadata budget of 1 MiB per side after expansion; 4 MiB
+  maximum stored and expanded summary. Oversized imports are refused, not
+  truncated. Existing records are not rewritten.
 - **Provenance marking.** Imported history is caller-supplied and
   unverified. Every imported record carries `trust:
   "caller-supplied-unverified"` in its source, in the API and in the
@@ -67,8 +78,9 @@ against.
       only.
 - [ ] Python dependencies installed from the pinned
       `adapter/requirements.txt`, with the CPU torch wheel.
-- [ ] The Laya model pinned to a vetted Hugging Face revision, not a
-      floating default.
+- [ ] Check the model and effective Hugging Face revision against the
+      intended snapshot. The default pin is in `adapter/model-revision.txt`.
+      Trusted local directories are separate and cannot certify as Hub loads.
 - [ ] The records database treated as sensitive: private data directory,
       no sharing of live databases.
 - [ ] Only one viewer instance per deployment; retire stale instances

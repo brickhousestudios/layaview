@@ -15,6 +15,7 @@ spec.loader.exec_module(validator)
 
 
 MODEL = "convaiinnovations/laya-typed-decisions"
+REVISION = "a" * 40
 
 
 def fixture(tmp):
@@ -38,15 +39,16 @@ def fixture(tmp):
     }
     response = {
         "model": MODEL,
+        "revision": REVISION,
         "answers": answers,
         "events": {"assessment": "7:assessment", "severity": "7:severity"},
     }
     record = {
         "summary": {"id": 7, "status": 200, "answeredBy": MODEL, "elapsedMs": 12},
         "request": request,
-        "response": {"model": MODEL, "answers": copy.deepcopy(answers)},
+        "response": {"model": MODEL, "revision": REVISION, "answers": copy.deepcopy(answers)},
     }
-    log = '{"event": "loaded", "model": "%s", "device": "cpu"}\n' % MODEL
+    log = '{"event": "loaded", "model": "%s", "revision": "%s", "device": "cpu"}\n' % (MODEL, REVISION)
     return request, response, record, str(db), log
 
 
@@ -54,9 +56,26 @@ class CanaryValidationTest(unittest.TestCase):
     def test_valid_record_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
             request, response, record, db, log = fixture(tmp)
-            result = validator.validate_canary(request, response, record, MODEL, db, log)
+            result = validator.validate_canary(request, response, record, MODEL, db, log, REVISION)
             self.assertTrue(result["ok"])
+            self.assertEqual(result["revision"], REVISION)
             self.assertEqual(result["events"]["assessment"], "7:assessment")
+
+    def test_requires_exact_revision_in_log_response_and_database(self):
+        for field in ("expected", "log", "mixed_log", "response", "database"):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as tmp:
+                request, response, record, db, log = fixture(tmp)
+                if field == "response":
+                    response.pop("revision")
+                if field == "database":
+                    record["response"]["revision"] = "b" * 40
+                if field == "log":
+                    log = log.replace(REVISION, "b" * 40)
+                if field == "mixed_log":
+                    log += log.replace(REVISION, "b" * 40)
+                with self.assertRaisesRegex(validator.CanaryValidationError, "revision"):
+                    validator.validate_canary(request, response, record, MODEL, db, log,
+                                              "main" if field == "expected" else REVISION)
 
     def test_missing_requested_answer_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -65,21 +84,21 @@ class CanaryValidationTest(unittest.TestCase):
             response["events"].pop("severity")
             record["response"]["answers"].pop("severity")
             with self.assertRaisesRegex(validator.CanaryValidationError, "exactly match requested"):
-                validator.validate_canary(request, response, record, MODEL, db, log)
+                validator.validate_canary(request, response, record, MODEL, db, log, REVISION)
 
     def test_malformed_event_id_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             request, response, record, db, log = fixture(tmp)
             response["events"]["severity"] = "wrong"
             with self.assertRaisesRegex(validator.CanaryValidationError, "invalid event id"):
-                validator.validate_canary(request, response, record, MODEL, db, log)
+                validator.validate_canary(request, response, record, MODEL, db, log, REVISION)
 
     def test_non_private_persistence_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             request, response, record, db, log = fixture(tmp)
             os.chmod(db, 0o644)
             with self.assertRaisesRegex(validator.CanaryValidationError, "not private"):
-                validator.validate_canary(request, response, record, MODEL, db, log)
+                validator.validate_canary(request, response, record, MODEL, db, log, REVISION)
 
 
 if __name__ == "__main__":

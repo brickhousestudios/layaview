@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
-import { createJeview, DATABASE, DECISION_EVENT_SCHEMA, llmsText, requestDisplay, summarize, type JeviewSummary } from "../src/jeview.ts";
+import { createJeview, IMPORT_QUESTIONS, IMPORT_SHARED_BYTES, IMPORT_SUMMARY_BYTES, DATABASE, DECISION_EVENT_SCHEMA, llmsText, requestDisplay, summarize, type JeviewSummary } from "../src/jeview.ts";
 
 type Seen = { method: string; url: string; headers: IncomingMessage["headers"]; body: string };
 type Hooks = { after(fn: () => unknown): void };
@@ -104,6 +104,56 @@ test("transcript/history ingestion uses the same Laya path and preserves source 
   assert.equal(refused.status, 403);
   assert.equal(upstream.seen.length, before);
 });
+test("import counts questions and expanded UTF-8 metadata before forwarding; adapter metadata is bounded too", async (t) => {
+  let warnings = ["ok"];
+  const upstream = await laya(t, ({ body }) => {
+    const answers = Object.fromEntries(Object.keys(JSON.parse(body).questions).map(id => [id, { noul: 0.5 }]));
+    return { body: JSON.stringify({ answers, runtime: { warnings } }) };
+  });
+  const { base, store } = await proxy(t, upstream.url);
+  const post = async (count: number, text: string) => {
+    const questions = Object.fromEntries(Array.from({ length: count }, (_, i) => ["q" + i, { type: "noul" }]));
+    const res = await fetch(`${base}/_/api/ingest`, { method: "POST", body: JSON.stringify({
+      source: { kind: "history", text }, request: { model: "local", state: {}, questions },
+    }) });
+    await res.text();
+    return res.status;
+  };
+  assert.equal(await post(IMPORT_QUESTIONS + 1, "ok"), 413);
+  const chars = Math.ceil(IMPORT_SHARED_BYTES / (IMPORT_QUESTIONS + 1) / 2);
+  assert.equal(await post(IMPORT_QUESTIONS, "é".repeat(chars)), 413);
+  assert.equal(upstream.seen.length, 0);
+  warnings = ["é".repeat(chars)];
+  assert.equal(await post(IMPORT_QUESTIONS, "ok"), 502);
+  assert.equal(store.count(), 0);
+  warnings = ["ok"];
+  assert.equal(await post(IMPORT_QUESTIONS, "ok"), 200);
+  assert.equal(store.list(0, 1).records[0]!.events.length, IMPORT_QUESTIONS);
+});
+
+test("history keeps one copy of shared metadata on disk, expands all reads and bounds the final summary", async (t) => {
+  const response = { ...JSON.parse(layaAnswer), runtime: { warnings: ["single-warning"] } };
+  const upstream = await laya(t, () => ({ body: JSON.stringify(response) }));
+  const { base, store } = await proxy(t, upstream.url);
+  const source = { kind: "transcript", text: "single-provenance" };
+  const request = JSON.parse(layaBody);
+  const res = await fetch(`${base}/_/api/ingest`, { method: "POST", body: JSON.stringify({ source, request, label: "review" }) });
+  assert.equal(res.status, 200);
+  await res.json();
+  const db = new DatabaseSync(store.database, { readOnly: true });
+  try {
+    const compact = String(db.prepare("SELECT summary FROM calls WHERE id = 1").get()!.summary);
+    for (const item of ["single-provenance", "single-warning"]) assert.equal(compact.split(item).length, 2);
+  } finally { db.close(); }
+  const first = store.read(1)!.summary;
+  const expected = summarize({ id: 1, at: first.at, status: 200, elapsedMs: first.elapsedMs, label: "review", trigger: null,
+    source: { ...source, trust: "caller-supplied-unverified" } }, Buffer.from(layaBody), request, response);
+  for (const result of [first, store.list(0, 1).records[0], store.summariesOf([1])[0]]) assert.deepEqual(result, expected);
+  const large = { ...first, id: 2, questions: [{ ...first.questions[0]!, asks: "x".repeat(IMPORT_SUMMARY_BYTES) }] };
+  assert.throws(() => store.save({ summary: large, request, response }), /summary exceeds/);
+  assert.equal(store.count(), 1);
+});
+
 test("a distribution wider than the display cap survives whole in the canonical event", () => {
   const criteria: Record<string, string> = {}, spread: Record<string, number> = {};
   for (let i = 0; i < 75; i++) { criteria[`opt_${i}`] = `option ${i}`; spread[`opt_${i}`] = i === 74 ? 0.5 : 0.5 / 74; }
@@ -323,6 +373,28 @@ test("a page on another site cannot send model calls or read the private API, an
   const get = (path: string, site: string) => new Promise<number>((accept, reject) => httpRequest({ host: "127.0.0.1", port: new URL(base).port, path, headers: { "sec-fetch-site": site } }, (res) => { res.resume(); accept(res.statusCode ?? 0); }).on("error", reject).end());
   assert.deepEqual(await Promise.all([get("/_/api/search?q=login", "cross-site"), get("/_/api/records", "cross-site")]), [403, 403]);
   assert.deepEqual(await Promise.all([get("/_/api/search?q=login", "same-origin"), get("/_/api/records", "same-site"), get("/", "cross-site"), get("/llms.txt", "cross-site")]), [200, 200, 200, 200]);
+});
+
+test("private GETs require a matching Origin even without Fetch Metadata; navigation and native clients still work", async (t) => {
+  const { base, port } = await proxy(t, "http://127.0.0.1:9/v1/systemone", { allowHost: "node.tail1234.ts.net" });
+  const get = (path: string, headers: Record<string, string>) => new Promise<number>((resolve, reject) => {
+    httpRequest({ host: "127.0.0.1", port, path, method: "GET", headers }, res => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    }).on("error", reject).end();
+  });
+  for (const path of ["/_/api/records", "/_/api/records/1", "/_/api/search?q=ok"]) {
+    for (const origin of ["https://foreign.example", "null", "http://localhost:3000", "http://127.0.0.1:1", base.replace("http:", "https:")])
+      assert.equal(await get(path, { origin }), 403);
+  }
+  for (const path of ["/_/api/records", "/_/api/search?q=ok"]) {
+    assert.equal(await get(path, {}), 200);
+    assert.equal(await get(path, { origin: base }), 200);
+    assert.equal(await get(path, { origin: base, "sec-fetch-site": "cross-site" }), 403);
+    assert.equal(await get(path, { origin: "https://foreign.example", "sec-fetch-site": "same-origin" }), 403);
+    assert.equal(await get(path, { host: "node.tail1234.ts.net:443", origin: "https://node.tail1234.ts.net" }), 200);
+  }
+  assert.equal(await get("/", { origin: "https://foreign.example" }), 200);
 });
 
 test("an unreachable Laya adapter is a recorded 502, and Layaview refuses to proxy to itself", async (t) => {

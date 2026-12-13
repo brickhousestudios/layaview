@@ -57,7 +57,7 @@ npm run doctor            # or ./scripts/doctor.sh, which also works when Node i
 npm run doctor -- --json  # machine-readable; exits 1 when a check fails
 ```
 
-It checks Node, Python, the adapter packages against their pins, whether `LAYA_REVISION` is pinned (and prints the `export LAYA_REVISION=...` line for the revision already in your cache), whether the model is in the local Hugging Face cache, what holds ports 4777 and 4778, whether either port answers beyond loopback, Tailscale Funnel, and the data folder and database permissions. Each check says pass, warn or fail, what is wrong, and the exact fix.
+It checks Node, Python, the adapter packages against their pins, the effective `LAYA_REVISION` (including the checked-in default), whether the model is in the local Hugging Face cache, what holds ports 4777 and 4778, whether either port answers beyond loopback, Tailscale Funnel, and the data folder and database permissions. Each check says pass, warn or fail, what is wrong, and the exact fix.
 
 The shots fix what is safe to fix and never delete anything:
 
@@ -69,7 +69,7 @@ npm run shots -- --apply --install    # also create ./.venv and install the pinn
 
 Both launchers run a guard before they start. It refuses a non-loopback bind (`--host 0.0.0.0` and friends), a Tailscale Funnel in front of the ports, and a data folder other users can read. `scripts/run-layaview.sh` also refuses adapter packages off their pins; set `LAYAVIEW_ALLOW_UNPINNED=1` to start anyway with a warning.
 
-The adapter loads the model `convaiinnovations/laya-typed-decisions` from Hugging Face. No model revision is pinned by default, so a fresh install can pick up a changed checkpoint: pin a vetted revision with `LAYA_REVISION=<commit-sha>` (or point `LAYA_MODEL` at a local model directory) before relying on the adapter's answers.
+The adapter loads `convaiinnovations/laya-typed-decisions` at the [committed Hugging Face revision](adapter/model-revision.txt), never a moving branch. Use `LAYA_REVISION=<40 lowercase hex digits>` to select a different vetted snapshot. Other Hub repositories require an explicit pin, even with `LAYAVIEW_ALLOW_UNPINNED=1`. Set `LAYA_MODEL` to an absolute or `./` directory without a revision for local work only; the real canary cannot certify it.
 
 To start both the local Laya adapter and the viewer together (using `.venv` or `LAYAVIEW_PYTHON`):
 
@@ -127,9 +127,13 @@ curl -X POST http://127.0.0.1:4777/_/api/ingest -H "content-type: application/js
 
 The endpoint imports structured items only. It does **not** automatically turn arbitrary transcripts into questions: the caller supplies the typed questions explicitly in `request.questions`, and Layaview never derives questions, answers, or confidence from raw transcript text.
 
+An import allows at most 256 questions and 256 answers. Shared fields, including provenance and warnings, have a 1 MiB budget per side after expansion. A summary must fit 4 MiB both in the API and on disk. Split larger items before importing. No partial record is saved when a limit is exceeded; checks on the adapter's answer necessarily happen after the call.
+
 A prepared three-item history lives in `demo/history-fixture.json` (a transcript assessment, a follow-up linked to its answer, and a history import). With the stack running via `scripts/run-layaview.sh`, import it in order with one command: `scripts/demo-history.sh`.
 
 ## Local-only security model
+
+Private GETs accept local programs without an Origin; a supplied Origin must match this viewer, including its scheme and port. The Pixel Knight and Support Desk demos cannot be framed. Open either demo directly and choose **Start local inference** to subscribe. Closing the last demo tab stops new turns.
 
 Layaview and the included adapter bind to `127.0.0.1` only by default. Layaview keeps Jeview's Host and Origin protections and strips caller authorization, cookies, origins, and its own control headers before forwarding a request.
 

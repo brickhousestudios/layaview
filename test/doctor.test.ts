@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { bindProblems, checkData, checkModel, checkNode, checkPython, checkRevision, doctor, funnelPorts, guard, identify, planShots, probePython, resolvePython, shots, type PythonInfo } from "../src/doctor.ts";
+import { DEFAULT_REVISION, bindProblems, checkData, checkModel, checkNode, checkPython, checkRevision, doctor, funnelPorts, guard, identify, planShots, probePython, resolvePython, shots, type PythonInfo } from "../src/doctor.ts";
 
 type Hooks = { after(fn: () => unknown): void };
 const SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -95,13 +95,16 @@ test("python: the real probe reads versions without importing anything", () => {
   assert.equal(info.packages["layaview-no-such-package"], null);
 });
 
-test("revision: unpinned and non-sha warn with an export line; a sha passes", () => {
-  const unset = checkRevision({}, SHA);
-  assert.equal(unset.status, "warn");
-  assert.equal(unset.fix, `export LAYA_REVISION=${SHA}   (the revision already in your model cache)`);
-  assert.match(checkRevision({}, null).fix ?? "", /^export LAYA_REVISION=<commit sha/);
-  assert.equal(checkRevision({ LAYA_REVISION: "main" }, null).status, "warn");
-  assert.equal(checkRevision({ LAYA_REVISION: SHA }, null).status, "pass");
+test("revision: default is pinned independently of cache; custom repos need an explicit full commit", () => {
+  assert.equal(DEFAULT_REVISION, "4d97aac55f30519d9a992818523e81cd33eedc94");
+  assert.equal(checkRevision({}, SHA).detail, `LAYA_REVISION=${DEFAULT_REVISION}`);
+  const custom = { LAYA_MODEL: "test/alternate" };
+  assert.equal(checkRevision(custom, SHA).status, "fail");
+  assert.match(checkRevision(custom, null).fix ?? "", /^export LAYA_REVISION=<commit sha/);
+  assert.equal(checkRevision({ LAYA_REVISION: "main" }, null).status, "fail");
+  assert.equal(checkRevision({ ...custom, LAYA_REVISION: SHA }, null).status, "pass");
+  assert.equal(checkRevision({ LAYA_MODEL: "./local" }, null).status, "warn");
+  assert.equal(checkRevision({ LAYA_MODEL: "./local", LAYA_REVISION: SHA }, null).status, "fail");
 });
 
 test("model: reads the Hugging Face cache folders only", (t) => {
@@ -111,6 +114,8 @@ test("model: reads the Hugging Face cache folders only", (t) => {
   mkdirSync(join(folder, "snapshots", SHA), { recursive: true });
   mkdirSync(join(folder, "refs"));
   writeFileSync(join(folder, "refs/main"), `${SHA}\n`);
+  assert.equal(checkModel(env).status, "warn", "cached main is not the pinned snapshot");
+  mkdirSync(join(folder, "snapshots", DEFAULT_REVISION));
   assert.equal(checkModel(env).status, "pass");
   assert.equal(checkModel({ ...env, LAYA_REVISION: "f".repeat(40) }).status, "warn");
   assert.equal(checkModel({ ...env, LAYA_REVISION: SHA }).status, "pass");
@@ -159,12 +164,17 @@ test("guard: blocks bind, Funnel and open data; warns on a non-tailnet allow-hos
   assert.equal(guard({ ...base, args: ["--allow-host", "node.tail1.ts.net"] }).warnings.length, 0);
 });
 
-test("guard --stack: unpinned packages block unless LAYAVIEW_ALLOW_UNPINNED=1; an unpinned revision only warns", (t) => {
+test("guard --stack: unpinned packages block unless LAYAVIEW_ALLOW_UNPINNED=1; floating model revisions always block", (t) => {
   const root = repo(t), dir = data(t, 0o700), off = probe([3, 11, 0], { ...pinned, torch: "2.5.0" });
   const env = { HOME: temp(t), LAYAVIEW_PYTHON: "/py" };
   const blocked = guard({ root, dir, env, stack: true, probePython: off, funnelStatus: () => null });
   assert.deepEqual(blocked.blocks.map((check) => check.id), ["deps"]);
-  assert.ok(blocked.warnings.some((check) => check.id === "revision"));
+  assert.equal(blocked.warnings.length, 0);
+  for (const override of [{ LAYA_REVISION: "main" }, { LAYA_MODEL: "owner/alternate" }]) {
+    const bad = guard({ root, dir, env: { ...env, ...override, LAYAVIEW_ALLOW_UNPINNED: "1" }, stack: true, probePython: off, funnelStatus: () => null });
+    assert.equal(bad.ok, false);
+    assert.deepEqual(bad.blocks.map((check) => check.id), ["revision"]);
+  }
   const allowed = guard({ root, dir, env: { ...env, LAYAVIEW_ALLOW_UNPINNED: "1" }, stack: true, probePython: off, funnelStatus: () => null });
   assert.equal(allowed.ok, true);
   assert.ok(allowed.warnings.some((check) => check.id === "deps"));

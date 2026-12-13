@@ -23,6 +23,10 @@ export const LAYA_ENDPOINT = "http://127.0.0.1:4778/v1/systemone";
 export const JEV_ENDPOINT = LAYA_ENDPOINT;
 export const DATABASE = "layaview.sqlite";
 const BODY_LIMIT = 16 * 1024 * 1024;
+// The raw envelope cap alone says nothing about the size of the event view.
+export const IMPORT_QUESTIONS = 256;
+export const IMPORT_SHARED_BYTES = 1024 * 1024; // per side, after fan-out
+export const IMPORT_SUMMARY_BYTES = 4 * 1024 * 1024;
 const PAGE = 5000, IDS_LISTED = 1000; // summaries in one answer: a page of the history, or the calls named by id (as many as a search finds)
 const REQUEST_DROP = new Set(["host", "connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade", "te", "trailer", "content-length", "accept-encoding", "authorization", "proxy-authorization", "cookie", "origin", "referer"]);
 // The client is answered with Layaview's own response, never the adapter's raw one: only the headers a caller
@@ -145,6 +149,71 @@ export function summarize(call: { id: number; at: string; label: string; trigger
   return { ...call, source, key, stateKey, bytes: body.length, model, answeredBy, inputTokens, cost: null, questions: summaries, events };
 }
 
+class ImportLimit extends Error {
+  readonly status: number;
+  constructor(message: string, status = 413) { super(`layaview: ${message}`); this.status = status; }
+}
+
+const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+
+function importCount(items: unknown, status: number): number {
+  let count = 0;
+  if (object(items)) for (const key in items) {
+    if (Object.hasOwn(items, key) && ++count > IMPORT_QUESTIONS)
+      throw new ImportLimit(`imports allow at most ${IMPORT_QUESTIONS} questions or answers`, status);
+  }
+  return count;
+}
+
+// Charge repeated fields before they can be copied into serialized events.
+// Keep large state documents subject to the regular envelope cap, not this one.
+function checkImportResponse(value: unknown, count: number) {
+  if (!object(value)) return;
+  importCount(value.answers, 502);
+  const warnings = object(value.runtime) ? value.runtime.warnings : undefined;
+  if ((Array.isArray(warnings) && warnings.length > 256) ||
+      (count + 1) * jsonBytes([value.model, warnings]) > IMPORT_SHARED_BYTES)
+    throw new ImportLimit("adapter metadata exceeds the import budget", 502);
+}
+
+/** Store repeated import provenance and warnings once. Bound the *expanded*
+ * API form as well, counting one item at a time before the SQLite write. */
+function encodeSummary(summary: JeviewSummary): string {
+  if (!summary.source.trust) return JSON.stringify(summary);
+  let bytes = jsonBytes({ ...summary, questions: [], events: [] });
+  for (const list of [summary.questions, summary.events]) {
+    for (const [index, item] of list.entries()) {
+      bytes += jsonBytes(item) + (index ? 1 : 0); // commas between entries
+      if (bytes > IMPORT_SUMMARY_BYTES) throw new ImportLimit("expanded import summary exceeds 4 MiB");
+    }
+  }
+  const sharedImportV1 = { warnings: summary.events[0]?.derived.uncertainty.warnings };
+  const events = summary.events.map(event => ({
+    ...event, provenance: undefined,
+    request: { ...event.request, requestedModel: undefined },
+    model: { ...event.model, answeredBy: undefined },
+    derived: { ...event.derived, uncertainty: { ...event.derived.uncertainty, warnings: undefined } },
+  }));
+  const encoded = JSON.stringify({ ...summary, events, sharedImportV1 });
+  if (Buffer.byteLength(encoded) > IMPORT_SUMMARY_BYTES) throw new ImportLimit("stored import summary exceeds 4 MiB");
+  return encoded;
+}
+
+function decodeSummary(raw: unknown): JeviewSummary {
+  const summary: JeviewSummary & { sharedImportV1?: { warnings?: string[] } } = JSON.parse(String(raw));
+  if (summary.sharedImportV1) {
+    const { source, label, at, key: requestKey, stateKey, model, answeredBy } = summary;
+    for (const event of summary.events) {
+      event.provenance = { source, label, at, requestKey, stateKey };
+      event.request.requestedModel = model;
+      event.model.answeredBy = answeredBy;
+      if (summary.sharedImportV1.warnings) event.derived.uncertainty.warnings = summary.sharedImportV1.warnings;
+    }
+    delete summary.sharedImportV1;
+  }
+  return summary;
+}
+
 /** Everything the proxy keeps, in one SQLite database in a folder private to the user: each call whole, in the order
  * calls finished (so a reader polling from a position never misses a slower call). Nothing is held in memory, so a
  * long history costs nothing to start with, and two Layaviews may share a folder. */
@@ -175,7 +244,7 @@ export class JeviewStore {
   save(record: JeviewRecord) {
     const { summary } = record;
     this.db.prepare("INSERT INTO calls (id, at, label, trigger, key, status, summary, request, response) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(summary.id, summary.at, summary.label, summary.trigger, summary.key, summary.status, JSON.stringify(summary), JSON.stringify(record.request), JSON.stringify(record.response));
+      .run(summary.id, summary.at, summary.label, summary.trigger, summary.key, summary.status, encodeSummary(summary), JSON.stringify(record.request), JSON.stringify(record.response));
   }
   /** The position of the latest call: positions count calls in the order they finished. */
   last(): number { return Number(this.db.prepare("SELECT COALESCE(MAX(seq), 0) AS seq FROM calls").get()!.seq); }
@@ -184,7 +253,7 @@ export class JeviewStore {
    * next page is already there. A position from a database that has since been replaced falls back to this one's end. */
   list(since: number, limit: number): { records: JeviewSummary[]; cursor: number; more: boolean } {
     const rows = this.db.prepare("SELECT seq, summary FROM calls WHERE seq > ? ORDER BY seq LIMIT ?").all(since, limit + 1), page = rows.slice(0, limit);
-    return { records: page.map((row) => JSON.parse(String(row.summary)) as JeviewSummary), cursor: page.length ? Number(page.at(-1)!.seq) : Math.min(since, this.last()), more: rows.length > limit };
+    return { records: page.map((row) => decodeSummary(row.summary)), cursor: page.length ? Number(page.at(-1)!.seq) : Math.min(since, this.last()), more: rows.length > limit };
   }
   /** Where the latest `n` calls begin, and how many older calls come before them. */
   latest(n: number): { since: number; older: number } {
@@ -194,11 +263,11 @@ export class JeviewStore {
   /** The summaries of the calls with these ids, for a reader that has not loaded them. */
   summariesOf(ids: number[]): JeviewSummary[] {
     if (!ids.length) return [];
-    return this.db.prepare(`SELECT summary FROM calls WHERE id IN (${ids.map(() => "?").join(", ")}) ORDER BY id`).all(...ids).map((row) => JSON.parse(String(row.summary)) as JeviewSummary);
+    return this.db.prepare(`SELECT summary FROM calls WHERE id IN (${ids.map(() => "?").join(", ")}) ORDER BY id`).all(...ids).map((row) => decodeSummary(row.summary));
   }
   read(id: number): JeviewRecord | null {
     const row = this.db.prepare("SELECT summary, request, response FROM calls WHERE id = ?").get(id);
-    return row ? { summary: JSON.parse(String(row.summary)), request: JSON.parse(String(row.request)), response: JSON.parse(String(row.response)) } : null;
+    return row ? { summary: decodeSummary(row.summary), request: JSON.parse(String(row.request)), response: JSON.parse(String(row.response)) } : null;
   }
   /** Ids of calls whose provenance, label, trigger, request or response contains every word, case-insensitively. */
   search(query: string, limit = 1000): number[] {
@@ -281,6 +350,7 @@ POST ${origin}/_/api/ingest with { source, request, label?, trigger? }. source.k
 may carry id, at, text and uri. request is the ordinary { model, state, questions } object. Layaview runs it through the
 same Laya adapter and persistence path as live traffic; it does not invent questions or answers from raw text.
 It imports structured items only: it does not automatically turn arbitrary transcripts into questions.
+Imports allow up to 256 questions/answers, 1 MiB of shared metadata per side after expansion and a 4 MiB summary.
 Imported provenance is caller-supplied and unverified: Layaview did not check the source id, time, text or uri,
 and every imported record says so in its source as trust: "caller-supplied-unverified", in the API and in the
 viewer. Treat an imported record's provenance as a claim by its importer, never as verified history.
@@ -365,7 +435,7 @@ export function createJeview(options: JeviewOptions): Jeview {
   const ui = resolve(fileURLToPath(options.ui ?? new URL("../ui/", import.meta.url)));
 
   type RunResult = { status: number; headers: Record<string, string>; reply: Buffer };
-  type RunMeta = { label: string; trigger: string | null; display?: Record<string, string>; source: SourceProvenance };
+  type RunMeta = { label: string; trigger: string | null; display?: Record<string, string>; source: SourceProvenance; importQuestions?: number };
 
   /** One Laya call shared by live proxy traffic and imported history. Raw model output is persisted; events are viewer metadata. */
   async function runCall(sent: Buffer, requestValue: unknown, headers: Record<string, string>, meta: RunMeta): Promise<RunResult> {
@@ -403,6 +473,7 @@ export function createJeview(options: JeviewOptions): Jeview {
     const responseHeaders: Record<string, string> = { "cache-control": "no-store" };
     response.headers.forEach((value, name) => { if (RESPONSE_ALLOW.has(name)) responseHeaders[name] = value; });
     const returned = parse(text.toString("utf8"));
+    if (meta.importQuestions !== undefined) checkImportResponse(returned, meta.importQuestions);
     const events = object(returned) && object(returned.answers) ? Object.fromEntries(Object.keys(returned.answers).map((question) => [question, eventId(id, question)])) : null;
     const reply = events && object(returned) ? Buffer.from(JSON.stringify({ ...returned, events })) : text;
     keep(response.status, text.toString("utf8"));
@@ -437,10 +508,19 @@ export function createJeview(options: JeviewOptions): Jeview {
     const triggerValue = envelope.trigger === undefined || envelope.trigger === null ? null : String(envelope.trigger);
     let trigger: string | null;
     try { trigger = requestTrigger(triggerValue); } catch (error) { return send(res, 400, { error: `layaview: ${(error as Error).message}` }); }
-    const sent = Buffer.from(JSON.stringify(envelope.request));
-    const result = await runCall(sent, envelope.request, { "content-type": "application/json" }, { label, trigger, source });
-    res.writeHead(result.status, result.headers);
-    res.end(result.reply);
+    if (!object(envelope.request.questions)) return send(res, 400, { error: "layaview: request.questions must be an object" });
+    try {
+      const count = importCount(envelope.request.questions, 413);
+      if ((count + 1) * jsonBytes([source, label, trigger, envelope.request.model]) > IMPORT_SHARED_BYTES)
+        throw new ImportLimit("import metadata exceeds the per-question budget");
+      const sent = Buffer.from(JSON.stringify(envelope.request));
+      const result = await runCall(sent, envelope.request, { "content-type": "application/json" }, { label, trigger, source, importQuestions: count });
+      res.writeHead(result.status, result.headers);
+      res.end(result.reply);
+    } catch (error) {
+      if (error instanceof ImportLimit) return send(res, error.status, { error: error.message });
+      throw error;
+    }
   }
 
   const server = createServer((req, res) => {
@@ -480,7 +560,15 @@ export function createJeview(options: JeviewOptions): Jeview {
       if (req.method !== "GET") return send(res, 405, { error: "Send live Laya requests to /v1/systemone or imported history to /_/api/ingest" });
       // a page on another site cannot read what the API answers, and should not get to make it search either; the viewer
       // itself stays reachable, since a link to it from another site is that kind of request too
-      if (req.headers["sec-fetch-site"] === "cross-site" && url.pathname.startsWith("/_/api/")) return send(res, 403, { error: "The API is not for pages on other sites" });
+      if (url.pathname.startsWith("/_/api/")) {
+        // Check Origin independently, including on browsers without Fetch Metadata.
+        // Loopback serves HTTP; the explicitly allowed tailnet host terminates HTTPS.
+        const { host, origin } = req.headers;
+        const scheme = LOOPBACK.test(host ?? "") ? "http" : "https";
+        if (req.headers["sec-fetch-site"] === "cross-site" ||
+            (origin !== undefined && origin.toLowerCase() !== new URL(`${scheme}://${host}`).origin))
+          return send(res, 403, { error: "The API is not for pages on other sites" });
+      }
       if (url.pathname === "/llms.txt") {
         res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
         return void res.end(llmsText(`http://${req.headers.host}`));

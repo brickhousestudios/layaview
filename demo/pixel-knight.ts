@@ -2,7 +2,7 @@
 //
 //   node demo/pixel-knight.ts [--port 4781] [--proxy http://127.0.0.1:4777] [--label pixel-knight] [--ahead 3] [--pace 0] [--fail 0.03]
 //
-// Open http://127.0.0.1:4781/ to watch. The game runs here: each turn Laya sees the tiles ahead of the knight (and what
+// Open http://127.0.0.1:4781/ and click Start local inference. The game runs here: each turn Laya sees the tiles ahead of the knight (and what
 // each button would do) and picks a button; the game moves the knight, the slimes, bats and fireballs, and keeps score.
 // Some answers lead on to more questions, each sent with a Layaview-Trigger header naming the answer that led to it, and
 // some change the play: a jump Laya doubts is replaced by another button, and a knight on its last heart may drink its
@@ -15,6 +15,7 @@
 import { readFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { parseArgs } from "node:util";
+import { demoAccess, pageHeaders } from "./access.ts";
 
 const { values } = parseArgs({
   options: {
@@ -290,17 +291,24 @@ const watchers = new Set<ServerResponse>();
 const broadcast = (message: unknown) => { const line = `data: ${JSON.stringify(message)}\n\n`; for (const watcher of watchers) watcher.write(line); };
 // the latest turn a page has started to draw; the game stays at most `ahead` turns ahead of it
 let shown = 0, shownAt = 0;
-const FILES: Record<string, [string, string]> = { "/": ["index.html", "text/html; charset=utf-8"], "/game.js": ["game.js", "text/javascript; charset=utf-8"] };
+const access = demoAccess();
+const FILES: Record<string, [string, string]> = { "/start.js": ["start.js", "text/javascript; charset=utf-8"], "/": ["index.html", "text/html; charset=utf-8"], "/game.js": ["game.js", "text/javascript; charset=utf-8"] };
 const server = createServer((req, res) => {
   if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host ?? "")) return void res.writeHead(403).end();
-  const path = new URL(req.url ?? "/", "http://game").pathname, file = FILES[path];
-  if (file) { res.writeHead(200, { "content-type": file[1], "cache-control": "no-store" }); return void res.end(readFileSync(new URL(file[0], import.meta.url))); }
+  const target = new URL(req.url ?? "/", "http://demo");
+  const path = target.pathname, file = FILES[path];
+  if (file) {
+    const body = readFileSync(new URL(file[0], import.meta.url), "utf8");
+    res.writeHead(200, { ...pageHeaders, "content-type": file[1] });
+    return void res.end(path === "/" ? access.page(body) : body);
+  }
   if (path === "/shown" && req.method === "POST") {
     const turn = Number(new URL(req.url ?? "/", "http://game").searchParams.get("turn"));
     if (Number.isInteger(turn)) { shown = Math.max(shown, turn); shownAt = Date.now(); }
     return void res.writeHead(204).end();
   }
   if (path === "/events") {
+    if (!access.allowEvents(req, target)) return void res.writeHead(403).end();
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
     res.write(`data: ${JSON.stringify({ type: "hello", scene: scene(), x: game.x, hud: hud(), jeview: `${proxy}/`, ahead })}\n\n`);
     watchers.add(res); shown = game.turn; shownAt = Date.now();

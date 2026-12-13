@@ -285,20 +285,21 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // ---------- the stream of turns ----------
-const events = new EventSource("/events");
-events.onmessage = (event) => {
-  const message = JSON.parse(event.data);
-  if (message.type === "hello") {
-    game.scene = message.scene; game.x = message.x; showHud(message.hud); game.ahead = message.ahead ?? 3;
-    $("jeview").href = message.jeview;
-  } else if (message.type === "waiting") {
-    game.waiting = message.reason; banner("WAITING FOR JEV", message.reason); $("said").textContent = message.reason;
-  } else if (message.type === "turn") game.queue.push(message);
-  else if (message.type === "thought" && message.turn === game.told) { // a side question answered after the move
-    const li = document.createElement("li");
-    li.textContent = `Sees ${words(message.sees)}${message.plan ? `, would ${words(message.plan)}` : ""}`;
-    $("thoughts").append(li);
-  }
-};
-events.onerror = () => { if (!game.anim) banner("PAUSED", "the game server is not running"); };
-events.onopen = () => { if (!game.waiting) banner(null); };
+startDemo((events) => {
+  events.onmessage = (event) => {
+    const message = JSON.parse(event.data);
+    if (message.type === "hello") {
+      game.scene = message.scene; game.x = message.x; showHud(message.hud); game.ahead = message.ahead ?? 3;
+      $("jeview").href = message.jeview;
+    } else if (message.type === "waiting") {
+      game.waiting = message.reason; banner("WAITING FOR JEV", message.reason); $("said").textContent = message.reason;
+    } else if (message.type === "turn") game.queue.push(message);
+    else if (message.type === "thought" && message.turn === game.told) { // a side question answered after the move
+      const li = document.createElement("li");
+      li.textContent = `Sees ${words(message.sees)}${message.plan ? `, would ${words(message.plan)}` : ""}`;
+      $("thoughts").append(li);
+    }
+  };
+  events.onerror = () => { if (!game.anim) banner("PAUSED", "the game server is not running"); };
+  events.onopen = () => { if (!game.waiting) banner(null); };
+});

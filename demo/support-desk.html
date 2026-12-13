@@ -9,11 +9,12 @@
   :root { --bg: #111111; --panel: #171717; --raised: #202020; --ink: #ededeb; --muted: #b4b4b0; --dull: #8c8c88; --line: rgb(237 237 235 / 12%); --accent: #ff5c00; --red: #ff6b6b; --amber: #f0b429; --green: #5fd38d; --blue: #7aa7ff; --pink: #ff8fb1; }
   * { box-sizing: border-box; }
   body { margin: 0; height: 100vh; overflow: hidden; background: var(--bg); color: var(--ink); font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; display: flex; flex-direction: column; }
-  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 24px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 24px; }
   .brand { display: flex; align-items: baseline; gap: 10px; font: 300 26px ui-serif, "New York", Georgia, serif; letter-spacing: -.02em; }
   .brand .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--accent); align-self: center; }
   .brand small { font: 400 14px ui-sans-serif, system-ui, sans-serif; color: var(--muted); letter-spacing: 0; }
   .brand em { font-family: ui-serif, "New York", Georgia, serif; color: var(--accent); }
+  #start { padding: 8px 16px; border: 0; border-radius: 999px; background: var(--accent); color: #111; font-weight: bold; cursor: pointer; }
   header a { color: var(--muted); text-decoration: none; border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; font-size: 13px; white-space: nowrap; }
   header a:hover { color: var(--ink); border-color: rgb(237 237 235 / 30%); }
   main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 0 24px 14px; width: min(100%, 1100px); align-self: center; }
@@ -59,13 +60,15 @@
 <body>
 <header>
   <div class="brand"><span class="dot"></span>Support Desk <small>triaged by <em>Laya</em></small></div>
+  <button type="button" id="start" data-ticket="{{start-ticket}}">Start local inference</button>
   <a id="jeview" href="http://127.0.0.1:4777/" target="_blank" rel="noopener">Watch Laya think in Layaview ↗</a>
 </header>
 <main>
   <section class="teams" id="teams" aria-label="Teams"></section>
-  <section class="feed" id="feed" aria-label="Conversations" aria-live="polite"><p class="waiting" id="waiting">Waiting for the first customer…</p></section>
+  <section class="feed" id="feed" aria-label="Conversations" aria-live="polite"><p class="waiting" id="waiting">Start local inference to open the inbox.</p></section>
 </main>
 <footer>Made-up customers. The replies are templates, filled in with what Laya decided.</footer>
+<script src="/start.js"></script>
 <script src="/support-desk.js"></script>
 </body>
 </html>

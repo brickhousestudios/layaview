@@ -24,6 +24,8 @@ if ! NODE="$("$ROOT/scripts/find-node.sh")"; then
   echo "Layaview needs Node 24 or later. Install it from https://nodejs.org/ or with: nvm install 24" >&2
   exit 1
 fi
+LAYA_REVISION=$("$PYTHON" "$ROOT/adapter/model_pin.py")
+export LAYA_REVISION
 # Pre-flight guard for the whole stack: non-loopback binds, Tailscale Funnel, private data, adapter packages on
 # their pins. It reads package versions only and never loads the model. `npm run doctor` explains anything it blocks.
 LAYAVIEW_PYTHON="$PYTHON" LAYAVIEW_PORT="$LAYAVIEW_PORT" LAYA_PORT="$LAYA_PORT" "$NODE" "$ROOT/shots.ts" guard --stack -- "$@" || exit 1
@@ -71,11 +73,11 @@ while [ "$i" -lt 120 ]; do
     exit 1
   fi
   if "$PYTHON" - "$LAYA_PORT" "$LAYAVIEW_INSTANCE_TOKEN" >/dev/null 2>&1 <<'PY'
-import hashlib, json, sys, urllib.request
+import hashlib, json, os, sys, urllib.request
 with urllib.request.urlopen(f"http://127.0.0.1:{sys.argv[1]}/healthz", timeout=1) as r:
     value = json.load(r)
     fingerprint = hashlib.sha256(sys.argv[2].encode("utf-8")).hexdigest()[:16] if sys.argv[2] else ""
-    if r.status != 200 or value.get("instance") != fingerprint:
+    if r.status != 200 or value.get("instance") != fingerprint or value.get("revision") != (os.environ["LAYA_REVISION"] or None):
         raise SystemExit(1)
 PY
   then ready=1; break; fi

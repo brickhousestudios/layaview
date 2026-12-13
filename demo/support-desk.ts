@@ -2,7 +2,7 @@
 //
 //   node demo/support-desk.ts [--port 4782] [--proxy http://127.0.0.1:4777] [--label support-desk] [--pace 2600] [--fail 0.03]
 //
-// Open http://127.0.0.1:4782/ to watch. Made-up customers write in, one every --pace milliseconds or so. Laya reads each
+// Open http://127.0.0.1:4782/ and click Start local inference. Made-up customers write in, one every --pace milliseconds or so. Laya reads each
 // message once (what it is about, how urgent, is the customer upset, could a help article answer it), and some answers
 // lead on to more questions, each sent with a Layaview-Trigger header naming the answer that led to it: the topic decides
 // which team takes it, a topic Laya was unsure of is read again with the customer's account beside it, an upset customer
@@ -13,6 +13,7 @@
 import { readFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { parseArgs } from "node:util";
+import { demoAccess, pageHeaders } from "./access.ts";
 
 const { values } = parseArgs({
   options: {
@@ -142,12 +143,19 @@ const watchers = new Set<ServerResponse>(), recent: Record<string, unknown>[] = 
 const broadcast = (message: unknown) => { const line = `data: ${JSON.stringify(message)}\n\n`; for (const watcher of watchers) watcher.write(line); };
 /** Every decision goes to the pages that are open, and the latest are kept for a page that opens later. */
 function remember(message: Record<string, unknown>) { recent.push(message); while (recent.length > 120) recent.shift(); broadcast(message); }
-const FILES: Record<string, [string, string]> = { "/": ["support-desk.html", "text/html; charset=utf-8"], "/support-desk.js": ["support-desk.js", "text/javascript; charset=utf-8"] };
+const access = demoAccess();
+const FILES: Record<string, [string, string]> = { "/start.js": ["start.js", "text/javascript; charset=utf-8"], "/": ["support-desk.html", "text/html; charset=utf-8"], "/support-desk.js": ["support-desk.js", "text/javascript; charset=utf-8"] };
 const server = createServer((req, res) => {
   if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host ?? "")) return void res.writeHead(403).end();
-  const path = new URL(req.url ?? "/", "http://desk").pathname, file = FILES[path];
-  if (file) { res.writeHead(200, { "content-type": file[1], "cache-control": "no-store" }); return void res.end(readFileSync(new URL(file[0], import.meta.url))); }
+  const target = new URL(req.url ?? "/", "http://demo");
+  const path = target.pathname, file = FILES[path];
+  if (file) {
+    const body = readFileSync(new URL(file[0], import.meta.url), "utf8");
+    res.writeHead(200, { ...pageHeaders, "content-type": file[1] });
+    return void res.end(path === "/" ? access.page(body) : body);
+  }
   if (path === "/events") {
+    if (!access.allowEvents(req, target)) return void res.writeHead(403).end();
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
     res.write(`data: ${JSON.stringify({ type: "hello", jeview: `${proxy}/`, recent })}\n\n`);
     watchers.add(res);

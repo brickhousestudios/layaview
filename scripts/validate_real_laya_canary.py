@@ -3,6 +3,7 @@
 
 import json
 import os
+import re
 import stat
 import sys
 
@@ -15,18 +16,23 @@ def fail(message):
     raise CanaryValidationError(message)
 
 
-def loaded_model(log, model):
+def loaded_model(log, model, revision):
+    loads = []
     for line in log.splitlines():
         try:
             value = json.loads(line)
         except Exception:
             continue
-        if isinstance(value, dict) and value.get("event") == "loaded" and value.get("model") == model:
-            return True
-    return False
+        if isinstance(value, dict) and value.get("event") == "loaded":
+            loads.append((value.get("model"), value.get("revision")))
+    return loads == [(model, revision)]
 
 
-def validate_canary(request, response, record, model, db_path, adapter_log):
+def validate_canary(request, response, record, model, db_path, adapter_log, revision):
+    if not re.fullmatch("[0-9a-f]{40}", revision or ""):
+        fail("expected a pinned model revision")
+    if request.get("model") != model or response.get("revision") != revision:
+        fail("canary request model or response revision does not match the pin")
     if response.get("model") != model:
         fail("wrong response model: %r" % (response.get("model"),))
 
@@ -45,8 +51,8 @@ def validate_canary(request, response, record, model, db_path, adapter_log):
     if not isinstance(events, dict) or set(events) != question_ids:
         fail("Layaview did not add one event id per requested question")
 
-    if not loaded_model(adapter_log, model):
-        fail("adapter log does not prove that the requested real model loaded")
+    if not loaded_model(adapter_log, model, revision):
+        fail("adapter log does not prove that the requested real model revision loaded")
 
     persisted_request = record.get("request")
     persisted_response = record.get("response")
@@ -54,6 +60,8 @@ def validate_canary(request, response, record, model, db_path, adapter_log):
         fail("persisted request does not match the exact canary input")
     if not isinstance(persisted_response, dict) or persisted_response.get("model") != model:
         fail("persisted response is missing the real model identity")
+    if persisted_response.get("revision") != revision:
+        fail("persisted response does not match the pinned revision")
     if persisted_response.get("answers") != answers:
         fail("persisted answers differ from the real model answers")
 
@@ -81,6 +89,7 @@ def validate_canary(request, response, record, model, db_path, adapter_log):
     return {
         "ok": True,
         "model": model,
+        "revision": revision,
         "record_id": record_id,
         "elapsed_ms": summary.get("elapsedMs"),
         "events": events,
@@ -91,11 +100,11 @@ def validate_canary(request, response, record, model, db_path, adapter_log):
 
 
 def main(argv):
-    if len(argv) != 7:
+    if len(argv) != 8:
         raise SystemExit(
-            "usage: validate_real_laya_canary.py REQUEST RESPONSE RECORD MODEL DB ADAPTER_LOG"
+            "usage: validate_real_laya_canary.py REQUEST RESPONSE RECORD MODEL DB ADAPTER_LOG REVISION"
         )
-    request_path, response_path, record_path, model, db_path, adapter_log_path = argv[1:]
+    request_path, response_path, record_path, model, db_path, adapter_log_path, revision = argv[1:]
     with open(request_path) as f:
         request = json.load(f)
     with open(response_path) as f:
@@ -104,7 +113,7 @@ def main(argv):
         record = json.load(f)
     with open(adapter_log_path, errors="replace") as f:
         adapter_log = f.read()
-    result = validate_canary(request, response, record, model, db_path, adapter_log)
+    result = validate_canary(request, response, record, model, db_path, adapter_log, revision)
     print(json.dumps(result, indent=2))
 
 

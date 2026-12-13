@@ -25,6 +25,7 @@ export type PythonInfo = { executable: string; version: number[]; packages: Reco
 
 export const VIEWER_PORT = 4777, ADAPTER_PORT = 4778;
 export const DEFAULT_MODEL = "convaiinnovations/laya-typed-decisions";
+export const DEFAULT_REVISION = readFileSync(new URL("../adapter/model-revision.txt", import.meta.url), "utf8").trim();
 export const TORCH_CPU_INDEX = "https://download.pytorch.org/whl/cpu";
 const DATABASE = "layaview.sqlite"; // the same name src/jeview.ts uses; kept here so the doctor never loads node:sqlite
 const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -140,11 +141,24 @@ export function checkPython(root: string, env: DoctorOptions["env"], probe = pro
   return { python, info, checks };
 }
 
+function configuredRevision(env: DoctorOptions["env"]): string {
+  const model = env?.LAYA_MODEL?.trim() || DEFAULT_MODEL;
+  return env?.LAYA_REVISION?.trim() || (model === DEFAULT_MODEL ? DEFAULT_REVISION : "");
+}
+
 export function checkRevision(env: DoctorOptions["env"], cachedSha: string | null): Check {
-  const revision = env?.LAYA_REVISION?.trim();
-  const pinLine = cachedSha ? `export LAYA_REVISION=${cachedSha}   (the revision already in your model cache)` : "export LAYA_REVISION=<commit sha from the model's Hugging Face history>";
-  if (!revision) return { id: "revision", status: "warn", title: "Model revision is not pinned", detail: "Without LAYA_REVISION the adapter loads whatever the model repository's main branch holds today, so answers can change under you.", fix: pinLine };
-  if (!/^[0-9a-f]{40}$/.test(revision)) return { id: "revision", status: "warn", title: `LAYA_REVISION=${revision} is not a commit sha`, detail: "A branch or tag name can move. Pin a 40-character commit sha for repeatable answers.", fix: pinLine };
+  const revision = configuredRevision(env);
+  const model = env?.LAYA_MODEL?.trim() || DEFAULT_MODEL;
+  if (isAbsolute(model) || model.startsWith(".") || model.startsWith("~")) return {
+    id: "revision", status: revision ? "fail" : "warn", title: "Local model directory is not a pinned Hub snapshot",
+    detail: "Local directories cannot certify a Hub revision or be used by the real canary.",
+    fix: revision ? "Unset LAYA_REVISION for a local directory." : "For certification, select a pinned Hub repository.",
+  };
+  if (!/^[0-9a-f]{40}$/.test(revision)) return {
+    id: "revision", status: "fail", title: "A full model revision is required",
+    detail: "Branches and tags can move. Pin a vetted 40-character lowercase commit SHA.",
+    fix: cachedSha && /^[0-9a-f]{40}$/.test(cachedSha) ? `export LAYA_REVISION=${cachedSha}   (verify this cached revision first)` : "export LAYA_REVISION=<commit sha from the model's Hugging Face history>",
+  };
   return { id: "revision", status: "pass", title: "Model revision pinned", detail: `LAYA_REVISION=${revision}` };
 }
 
@@ -162,7 +176,7 @@ export function modelCache(env: DoctorOptions["env"]): { model: string; local: b
 }
 
 export function checkModel(env: DoctorOptions["env"]): Check {
-  const cache = modelCache(env), revision = env?.LAYA_REVISION?.trim();
+  const cache = modelCache(env), revision = configuredRevision(env);
   if (cache.local) return existsSync(join(cache.folder, "config.json")) || (existsSync(cache.folder) && readdirSync(cache.folder).length)
     ? { id: "model", status: "pass", title: "Local model directory present", detail: `LAYA_MODEL=${cache.model} (${cache.folder})` }
     : { id: "model", status: "fail", title: "Local model directory not found", detail: `LAYA_MODEL points at ${cache.folder}, which is missing or empty.`, fix: `Point LAYA_MODEL at the folder holding the model files, or unset it to use ${DEFAULT_MODEL}.` };
@@ -294,7 +308,10 @@ async function checkPort(role: "viewer" | "adapter", port: number, env: DoctorOp
     const who = found.kind === other ? `the Layaview ${other === "viewer" ? "viewer" : "Laya adapter"}` : listener(port, env) ?? "another program";
     checks.push({ id: `port-${role}`, status: "fail", title: `Port ${port} is taken by ${who}`, detail: `The ${name} cannot start on 127.0.0.1:${port}.`, fix: role === "viewer" ? `Stop ${who}, or start Layaview on another port: LAYAVIEW_PORT=${port + 2} ./scripts/run-layaview.sh (or --port ${port + 2})` : `Stop ${who}, or run the adapter on another port: LAYA_PORT=${port + 2} ./scripts/run-layaview.sh` });
   }
-  if (found.kind === "adapter" && role === "adapter" && !found.health?.revision) checks.push({ id: "adapter-revision", status: "warn", title: "The running adapter has no pinned revision", detail: "Its /healthz reports revision null.", fix: "Restart it with LAYA_REVISION=<commit sha> set." });
+  if (found.kind === "adapter" && role === "adapter" && (!found.health?.revision ||
+      found.health.revision !== configuredRevision(env) || found.health.model !== (env?.LAYA_MODEL?.trim() || DEFAULT_MODEL))) {
+    checks.push({ id: "adapter-revision", status: "warn", title: "Running adapter does not match the configured model pin", detail: "The reported model or revision is missing or different.", fix: "Check the model and restart the adapter with the expected pin." });
+  }
   if (found.kind !== "free") {
     const wide = await exposedOn(port);
     checks.push(wide.length
@@ -348,7 +365,8 @@ export function guard(options: DoctorOptions & { args?: string[]; stack?: boolea
       else blocks.push(check);
     }
     const revision = checkRevision(env, modelCache(env).main);
-    if (revision.status !== "pass") warnings.push(revision);
+    if (revision.status === "fail") blocks.push(revision);
+    else if (revision.status === "warn") warnings.push(revision);
   }
   return { ok: blocks.length === 0, blocks, warnings };
 }

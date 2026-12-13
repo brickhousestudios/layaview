@@ -23,6 +23,7 @@ POST http://127.0.0.1:4777/_/api/ingest with { source, request, label?, trigger?
 may carry id, at, text and uri. request is the ordinary { model, state, questions } object. Layaview runs it through the
 same Laya adapter and persistence path as live traffic; it does not invent questions or answers from raw text.
 It imports structured items only: it does not automatically turn arbitrary transcripts into questions.
+Imports allow up to 256 questions/answers, 1 MiB of shared metadata per side after expansion and a 4 MiB summary.
 Imported provenance is caller-supplied and unverified: Layaview did not check the source id, time, text or uri,
 and every imported record says so in its source as trust: "caller-supplied-unverified", in the API and in the
 viewer. Treat an imported record's provenance as a claim by its importer, never as verified history.

@@ -17,8 +17,12 @@ from typing import Any
 
 import laya
 
-MODEL_NAME = os.environ.get("LAYA_MODEL", "convaiinnovations/laya-typed-decisions")
-MODEL_REVISION = os.environ.get("LAYA_REVISION", "").strip() or None
+if __package__:
+    from .model_pin import model_path, model_pin
+else:
+    from model_pin import model_path, model_pin
+
+MODEL_NAME, MODEL_REVISION = model_pin(os.environ)
 DEVICE = os.environ.get("LAYA_DEVICE", "cpu")
 INSTANCE_TOKEN = os.environ.get("LAYAVIEW_INSTANCE_TOKEN", "")
 # /healthz proves which adapter instance is answering without handing out the instance token itself:
@@ -32,14 +36,11 @@ LOOPBACK_HOST = re.compile(r"^(127\.0\.0\.1|\[::1\]|([a-z0-9-]+\.)*localhost)(:\
 print(json.dumps({"event": "loading", "model": MODEL_NAME, "revision": MODEL_REVISION, "device": DEVICE}), flush=True)
 with warnings.catch_warnings(record=True) as captured_load_warnings:
     warnings.simplefilter("always")
-    load_kwargs: dict[str, Any] = {"device": DEVICE}
-    if MODEL_REVISION:
-        load_kwargs["revision"] = MODEL_REVISION
-    AGENT = laya.load(MODEL_NAME, **load_kwargs)
+    AGENT = laya.load(model_path(MODEL_NAME, MODEL_REVISION), device=DEVICE)
 LOAD_WARNINGS = [str(item.message) for item in captured_load_warnings]
 for message in LOAD_WARNINGS:
     print(json.dumps({"event": "runtime_warning", "phase": "load", "message": message}), file=sys.stderr, flush=True)
-print(json.dumps({"event": "loaded", "model": MODEL_NAME, "device": DEVICE}), flush=True)
+print(json.dumps({"event": "loaded", "model": MODEL_NAME, "revision": MODEL_REVISION, "device": DEVICE}), flush=True)
 
 
 def jsonable(value: Any) -> Any:
@@ -165,7 +166,7 @@ class Handler(BaseHTTPRequestHandler):
             missing = [qid for qid in questions if qid not in answers]
             if missing:
                 raise ValueError("Laya omitted answer(s): " + ", ".join(missing))
-            self.send_json(200, {"model": MODEL_NAME, "answers": answers, "runtime": runtime_metadata(LOAD_WARNINGS + predict_warnings)})
+            self.send_json(200, {"model": MODEL_NAME, "revision": MODEL_REVISION, "answers": answers, "runtime": runtime_metadata(LOAD_WARNINGS + predict_warnings)})
         except Exception as exc:
             self.send_json(500, {"error": f"Laya inference failed: {type(exc).__name__}: {exc}"})
 

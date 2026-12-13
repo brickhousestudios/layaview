@@ -18,6 +18,8 @@ if [ ! -x "$PYTHON" ]; then
   exit 1
 fi
 
+LAYA_REVISION=$("$PYTHON" "$ROOT/adapter/model_pin.py" --canary)
+export LAYA_REVISION
 "$PYTHON" - <<'PY'
 import sys
 if sys.version_info < (3, 10):
@@ -81,12 +83,13 @@ while [ "$i" -lt 180 ]; do
     echo "Layaview canary: Laya adapter exited during model load" >&2
     exit 1
   fi
-  if "$PYTHON" - "$LAYA_PORT" "$INSTANCE" >/dev/null 2>&1 <<'PY'
+  if "$PYTHON" - "$LAYA_PORT" "$INSTANCE" "$MODEL" "$LAYA_REVISION" >/dev/null 2>&1 <<'PY'
 import hashlib, json, sys, urllib.request
 with urllib.request.urlopen(f"http://127.0.0.1:{sys.argv[1]}/healthz", timeout=1) as r:
     value = json.load(r)
     fingerprint = hashlib.sha256(sys.argv[2].encode("utf-8")).hexdigest()[:16] if sys.argv[2] else ""
-    if r.status != 200 or value.get("instance") != fingerprint:
+    if (r.status != 200 or value.get("instance") != fingerprint
+            or value.get("model") != sys.argv[3] or value.get("revision") != sys.argv[4]):
         raise SystemExit(1)
 PY
   then
@@ -170,4 +173,5 @@ curl -fsS --max-time 10 "http://127.0.0.1:$VIEW_PORT/_/api/records/1" >"$RECORD"
   "$RECORD" \
   "$MODEL" \
   "$DATA_DIR/layaview.sqlite" \
-  "$ADAPTER_LOG"
+  "$ADAPTER_LOG" \
+  "$LAYA_REVISION"

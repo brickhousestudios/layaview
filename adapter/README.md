@@ -22,7 +22,9 @@ uv pip install --python .venv/bin/python -r adapter/requirements.txt
 
 The pinned set lives in [requirements.txt](requirements.txt); torch is installed separately first so it comes from the CPU wheel index.
 
-The adapter loads `convaiinnovations/laya-typed-decisions` from Hugging Face (override with `LAYA_MODEL`). No revision is pinned by default: set `LAYA_REVISION=<commit-sha>` (or point `LAYA_MODEL` at a local model directory) before relying on the adapter's answers. Note that the default checkpoint emits a temperature-clamping warning for `choice:11+`, which the adapter surfaces in `/healthz` and responses as `runtime.calibration: "warning"`.
+The default `convaiinnovations/laya-typed-decisions` revision is in [model-revision.txt](model-revision.txt). To change it or use a different Hub repository, set `LAYA_REVISION` to the full lowercase 40-character commit SHA. The stack resolves that snapshot with Hugging Face Hub and passes its directory to Laya 0.3.14, whose `load()` does not accept `revision`. Health, the load log, the answer and the persisted canary response must agree. A local directory (`LAYA_MODEL=/path/to/model` without a revision) reports `revision: null` and is not eligible for Hub certification. This verifies the selected revision, not the integrity of user-modified local cache files.
+
+Note that the default checkpoint emits a temperature-clamping warning for `choice:11+`, which the adapter surfaces in `/healthz` and responses as `runtime.calibration: "warning"`.
 
 Run directly:
 
