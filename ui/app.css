@@ -5,7 +5,7 @@
   --tree-1: #2a78d6; --tree-2: #1baf7a; --tree-3: #4a3aa7; --tree-4: #e87ba4; --tree-5: #eda100; --tree-6: #008300;
   --paper: #f6f6f6; --panel: #fbfbfa; --ink: #1d1d1d; --muted: #4a4a4a; --dull: #686868;
   --hairline: rgb(29 29 29 / 14%); --hairline-strong: rgb(29 29 29 / 26%); --wash: rgb(29 29 29 / 5%);
-  --accent: #ff5c00; --accent-deep: #cc4a00; --red: #b9342b; --red-wash: #f8e9e6;
+  --accent: #ff5c00; --accent-deep: #a84300; --red: #b9342b; --red-wash: #f8e9e6; /* accent-deep: the accent as text / the Live dot on paper: 5.6:1 on --paper, where #ff5c00 is only 2.9:1 */
   --glow: rgb(255 92 0 / 22%); --aura: rgb(29 29 29 / 7%); --shadow: 0 18px 50px -24px rgb(29 29 29 / 35%);
   --display: ui-serif, "New York", "Iowan Old Style", Georgia, serif; --body: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -17,6 +17,7 @@
     --paper: #111111; --panel: #171717; --ink: #ededeb; --muted: #b4b4b0; --dull: #8c8c88;
     --hairline: rgb(237 237 235 / 11%); --hairline-strong: rgb(237 237 235 / 24%); --wash: rgb(237 237 235 / 6%);
     --red: #ff8a7a; --red-wash: #3a1f1b;
+    --accent-deep: #ff5c00; /* on dark paper the bright accent already passes: 6.1:1 */
     --glow: rgb(255 92 0 / 30%); --aura: rgb(237 237 235 / 9%); --shadow: 0 18px 50px -20px rgb(0 0 0 / 70%);
     color-scheme: dark;
   }
@@ -26,6 +27,7 @@
   --paper: #111111; --panel: #171717; --ink: #ededeb; --muted: #b4b4b0; --dull: #8c8c88;
   --hairline: rgb(237 237 235 / 11%); --hairline-strong: rgb(237 237 235 / 24%); --wash: rgb(237 237 235 / 6%);
   --red: #ff8a7a; --red-wash: #3a1f1b;
+  --accent-deep: #ff5c00; /* on dark paper the bright accent already passes: 6.1:1 */
   --glow: rgb(255 92 0 / 30%); --aura: rgb(237 237 235 / 9%); --shadow: 0 18px 50px -20px rgb(0 0 0 / 70%);
   color-scheme: dark;
 }
@@ -37,7 +39,7 @@ body { margin: 0; overflow: hidden; background: var(--paper); color: var(--ink);
 button { font: inherit; color: inherit; cursor: pointer; }
 code { font-family: var(--mono); font-size: .86em; background: var(--wash); border-radius: 4px; padding: 1px 5px; overflow-wrap: anywhere; }
 .display { font-family: var(--display); font-weight: 300; letter-spacing: -.02em; line-height: 1.05; margin: 0; }
-.display em, .title em { font-style: italic; color: var(--accent); }
+.display em, .title em { font-style: italic; color: var(--accent-deep); }
 .quiet { color: var(--muted); margin: 0; }
 .eyebrow { margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--dull); }
 
@@ -52,7 +54,7 @@ code { font-family: var(--mono); font-size: .86em; background: var(--wash); bord
 .brand { display: flex; align-items: center; gap: 10px; }
 .title { font-family: var(--display); font-weight: 300; font-size: 26px; letter-spacing: -.02em; }
 .pulse { width: 16px; height: 16px; border-radius: 50%; background: var(--dull); } /* the mark: one orange dot, breathing while live */
-.pulse.on { background: var(--accent); box-shadow: 0 0 0 0 var(--glow); animation: breathe 2.4s ease-out infinite; }
+.pulse.on { background: var(--accent-deep); box-shadow: 0 0 0 0 var(--glow); animation: breathe 2.4s ease-out infinite; } /* the Live badge: accent-deep, so the dot itself passes contrast on paper in both modes */
 @keyframes breathe { 0% { box-shadow: 0 0 0 0 var(--glow); } 70% { box-shadow: 0 0 0 10px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
 .tools { display: flex; align-items: center; gap: 10px; }
 .icon { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--hairline-strong); background: color-mix(in srgb, var(--paper) 80%, transparent); display: inline-grid; place-items: center; font-family: var(--display); font-style: italic; font-size: 17px; padding: 0; backdrop-filter: blur(6px); transition: border-color .2s, background .2s; }
@@ -87,7 +89,7 @@ code { font-family: var(--mono); font-size: .86em; background: var(--wash); bord
 .run-item { display: grid; grid-template-columns: 16px 1fr auto; align-items: center; gap: 8px; width: 100%; border: 0; background: none; text-align: left; padding: 7px 10px; border-radius: 8px; font-size: 13px; color: var(--muted); }
 .run-item:hover { background: var(--wash); color: var(--ink); }
 .run-item[aria-selected="true"] { color: var(--ink); font-weight: 600; }
-.run-check { color: var(--accent); font-size: 12px; }
+.run-check { color: var(--accent-deep); font-size: 12px; }
 .run-count { color: var(--dull); font-size: 12px; font-variant-numeric: tabular-nums; font-weight: 400; }
 .corner-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0 -16px; padding: 0 16px 120px; scrollbar-width: none; mask-image: linear-gradient(to bottom, #000 calc(100% - 120px), transparent); } /* the rows fade into the panel towards the bottom, and the last row scrolls clear of the fade */
 .corner-body::-webkit-scrollbar { display: none; } /* scrolls, without a bar */
@@ -130,7 +132,7 @@ code { font-family: var(--mono); font-size: .86em; background: var(--wash); bord
 .empty { position: fixed; transform: translateX(-50%); width: min(520px, 90vw); display: grid; gap: 10px; text-align: center; pointer-events: none; z-index: 1; } /* placed under the Laya dot */
 .empty .display { font-size: 34px; }
 
-.popover { position: fixed; top: 64px; right: 24px; width: min(380px, calc(100vw - 32px)); background: var(--panel); border: 1px solid var(--hairline); border-radius: 14px; padding: 18px 20px; box-shadow: var(--shadow); z-index: 4; }
+.popover { position: fixed; top: 64px; right: 24px; width: min(380px, calc(100vw - 32px)); max-height: calc(100dvh - 140px); overflow-y: auto; overscroll-behavior: contain; background: var(--panel); border: 1px solid var(--hairline); border-radius: 14px; padding: 18px 20px; box-shadow: var(--shadow); z-index: 4; } /* 140px = the 64px top offset plus room for the footer: on a short window the panel scrolls itself instead of covering Save image and Crop in the footer below it */
 .popover p { margin: 0 0 14px; }
 .popover p:last-child { margin-bottom: 0; }
 .popover .line { display: flex; gap: 8px; align-items: flex-start; }

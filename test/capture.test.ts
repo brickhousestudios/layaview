@@ -135,6 +135,18 @@ test("text coverage: every control and view element in the viewer has words (100
   assert.equal(c.score, 1);
 });
 
+test("short windows: the info panel scrolls itself instead of covering Save image and Crop, and the Live badge passes contrast", () => {
+  const css = readFileSync(new URL("../ui/app.css", import.meta.url), "utf8");
+  const popover = css.match(/\.popover \{[^}]*\}/)?.[0] ?? "";
+  assert.match(popover, /max-height: calc\(100dvh - 140px\)/, "the panel is capped clear of the footer");
+  assert.match(popover, /overflow-y: auto/, "the panel scrolls its own content");
+  assert.match(css, /\.pulse\.on \{ background: var\(--accent-deep\)/, "the Live dot uses the contrast-passing accent");
+  const lum = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a: string, b: string) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+  assert.ok(ratio("#a84300", "#f6f6f6") >= 4.5, "light accent-deep passes 4.5:1 on paper");
+  assert.ok(ratio("#ff5c00", "#111111") >= 4.5, "dark accent-deep passes 4.5:1 on paper");
+});
+
 test("text coverage: fails a control without a label, and counts each way of naming one", () => {
   const bare = textCoverage(`<button id="mystery"><svg><path d="M0 0"/></svg></button><div role="switch" tabindex="0"></div>`);
   assert.deepEqual([bare.covered, bare.total], [0, 2]);
